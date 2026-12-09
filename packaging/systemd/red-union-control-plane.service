@@ -1,0 +1,19 @@
+[Unit]
+Description=Red Union Control Plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=red-union
+Group=red-union
+WorkingDirectory=/opt/red-union
+EnvironmentFile=/etc/red-union/control-plane.env
+ExecStart=/usr/local/bin/red-union-control-plane
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

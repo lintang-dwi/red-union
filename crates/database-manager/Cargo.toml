@@ -1,0 +1,11 @@
+[package]
+name = "red-union-database-manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+red-union-operation-executor = { path = "../operation-executor" }
+red-union-operation-registry = { path = "../operation-registry" }
+thiserror.workspace = true
+tokio.workspace = true

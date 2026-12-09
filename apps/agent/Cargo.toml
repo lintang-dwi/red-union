@@ -1,0 +1,26 @@
+[package]
+name = "red-union-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+red-union-core = { path = "../../crates/core" }
+red-union-job-engine = { path = "../../crates/job-engine" }
+red-union-operation-executor = { path = "../../crates/operation-executor" }
+red-union-operation-registry = { path = "../../crates/operation-registry" }
+red-union-protocol = { path = "../../crates/protocol" }
+red-union-security = { path = "../../crates/security" }
+red-union-system-adapter = { path = "../../crates/system-adapter" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

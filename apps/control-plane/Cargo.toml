@@ -1,0 +1,69 @@
+[package]
+name = "red-union-control-plane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+futures.workspace = true
+red-union-audit = { path = "../../crates/audit" }
+red-union-auth = { path = "../../crates/auth" }
+red-union-core = { path = "../../crates/core" }
+red-union-database = { path = "../../crates/database" }
+red-union-job-engine = { path = "../../crates/job-engine" }
+red-union-monitoring = { path = "../../crates/monitoring" }
+red-union-operation-executor = { path = "../../crates/operation-executor" }
+red-union-operation-registry = { path = "../../crates/operation-registry" }
+red-union-package-manager = { path = "../../crates/package-manager" }
+red-union-protocol = { path = "../../crates/protocol" }
+red-union-provisioning = { path = "../../crates/provisioning" }
+red-union-security = { path = "../../crates/security" }
+red-union-system-adapter = { path = "../../crates/system-adapter" }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+red-union-database-manager = { path = "../../crates/database-manager" }
+red-union-php-manager = { path = "../../crates/php-manager" }
+red-union-webserver-manager = { path = "../../crates/webserver-manager" }
+
+[[test]]
+name = "phase1_integration"
+path = "../../tests/integration/phase1_mvp.rs"
+
+[[test]]
+name = "phase2_integration"
+path = "../../tests/integration/phase2_websites.rs"
+
+[[test]]
+name = "phase3_integration"
+path = "../../tests/integration/phase3_hosting_ops.rs"
+
+[[test]]
+name = "phase4_integration"
+path = "../../tests/integration/phase4_runtimes.rs"
+
+[[test]]
+name = "phase5_integration"
+path = "../../tests/integration/phase5_infra.rs"
+
+[[test]]
+name = "ruap_protocol"
+path = "../../tests/protocol/ruap_security.rs"
+
+[[test]]
+name = "recovery_idempotency"
+path = "../../tests/recovery/idempotency_and_rollback.rs"

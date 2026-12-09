@@ -1,0 +1,20 @@
+[package]
+id = "mariadb-server"
+name = "MariaDB Server"
+category = "database"
+version = "10.11"
+
+[source]
+type = "apt"
+trust_tier = "official"
+publisher = "Ubuntu Official Archive"
+repository_profile = "ubuntu-universe"
+repository_url = "https://packages.ubuntu.com/"
+keyring_path = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+supported_ubuntu = ["22.04", "24.04"]
+
+[install]
+packages = ["mariadb-server", "mariadb-client"]
+
+[service]
+name = "mariadb"

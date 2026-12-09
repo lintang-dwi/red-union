@@ -1,0 +1,13 @@
+[package]
+name = "red-union-system-adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+red-union-security = { path = "../security" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

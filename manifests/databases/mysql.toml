@@ -1,0 +1,20 @@
+[package]
+id = "mysql-server"
+name = "MySQL Server"
+category = "database"
+version = "8.0"
+
+[source]
+type = "apt"
+trust_tier = "official"
+publisher = "Ubuntu Official Archive"
+repository_profile = "ubuntu-main"
+repository_url = "https://packages.ubuntu.com/"
+keyring_path = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+supported_ubuntu = ["22.04", "24.04"]
+
+[install]
+packages = ["mysql-server", "mysql-client"]
+
+[service]
+name = "mysql"

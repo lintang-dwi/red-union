@@ -1,0 +1,12 @@
+[package]
+name = "red-union-webserver-manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+red-union-operation-executor = { path = "../operation-executor" }
+red-union-operation-registry = { path = "../operation-registry" }
+red-union-system-adapter = { path = "../system-adapter" }
+thiserror.workspace = true
+tokio.workspace = true

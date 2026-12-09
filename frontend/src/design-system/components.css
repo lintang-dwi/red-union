@@ -1,0 +1,203 @@
+/* Flat Red Union UI Primitives */
+
+.ru-surface {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.ru-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.ru-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ru-btn--primary {
+  background: var(--color-brand-primary);
+  color: #ffffff;
+}
+
+.ru-btn--primary:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+}
+
+.ru-btn--primary:active:not(:disabled) {
+  background: var(--color-brand-active);
+}
+
+.ru-btn--secondary {
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+.ru-btn--secondary:hover:not(:disabled) {
+  background: var(--color-surface-subtle);
+}
+
+.ru-btn--dark {
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-text);
+}
+
+.ru-btn--dark:hover:not(:disabled) {
+  background: var(--color-chrome-hover);
+}
+
+/* Status Badges */
+.ru-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-status-info-border);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ru-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.ru-badge--healthy {
+  color: var(--color-status-healthy);
+  background: var(--color-status-healthy-bg);
+  border-color: var(--color-status-healthy-border);
+}
+
+.ru-badge--warning {
+  color: var(--color-status-warning);
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-border);
+}
+
+.ru-badge--critical {
+  color: var(--color-status-critical);
+  background: var(--color-status-critical-bg);
+  border-color: var(--color-status-critical-border);
+}
+
+.ru-badge--role-master {
+  color: #ffffff;
+  background: var(--color-chrome-bg);
+  border-color: var(--color-chrome-bg);
+}
+
+.ru-badge--role-agent {
+  color: var(--color-text-primary);
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
+}
+
+/* Data Table */
+.ru-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.ru-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+
+.ru-table th {
+  padding: 10px var(--space-4);
+  background: var(--color-surface-subtle);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.ru-table td {
+  padding: 12px var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  vertical-align: middle;
+}
+
+.ru-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ru-table tbody tr:hover {
+  background: var(--color-surface-subtle);
+}
+
+/* Alert Banner */
+.ru-alert {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-status-critical-border);
+  background: var(--color-status-critical-bg);
+  color: var(--color-status-critical);
+  font-size: 14px;
+}
+
+/* Empty & Loading States */
+.ru-state-box {
+  padding: var(--space-8) var(--space-6);
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.ru-state-box__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ru-state-box__desc {
+  margin: var(--space-2) auto 0;
+  max-width: 460px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-text-secondary);
+}
+
+@media (max-width: 1023px) {
+  .ru-btn {
+    min-height: 44px;
+  }
+}

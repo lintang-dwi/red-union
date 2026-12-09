@@ -1,0 +1,14 @@
+[package]
+name = "red-union-provisioning"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+red-union-operation-executor = { path = "../operation-executor" }
+red-union-operation-registry = { path = "../operation-registry" }
+red-union-php-manager = { path = "../php-manager" }
+red-union-system-adapter = { path = "../system-adapter" }
+red-union-webserver-manager = { path = "../webserver-manager" }
+serde.workspace = true
+thiserror.workspace = true

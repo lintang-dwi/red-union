@@ -1,0 +1,13 @@
+[package]
+name = "red-union-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+argon2.workspace = true
+chrono.workspace = true
+rand.workspace = true
+red-union-security = { path = "../security" }
+serde.workspace = true
+thiserror.workspace = true

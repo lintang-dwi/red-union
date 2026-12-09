@@ -1,0 +1,28 @@
+[package]
+id = "php-8.3"
+name = "PHP 8.3"
+category = "php"
+version = "8.3"
+
+[source]
+type = "apt"
+trust_tier = "vendor"
+publisher = "Ondrej Sury / Debian PHP Packaging"
+repository_profile = "sury-ubuntu-php"
+repository_url = "https://packages.sury.org/php/"
+keyring_path = "/usr/share/keyrings/red-union-php-sury.gpg"
+supported_ubuntu = ["22.04", "24.04"]
+
+[install]
+packages = [
+  "php8.3-cli",
+  "php8.3-fpm",
+  "php8.3-mysql",
+  "php8.3-curl",
+  "php8.3-mbstring",
+  "php8.3-xml",
+  "php8.3-zip"
+]
+
+[service]
+name = "php8.3-fpm"

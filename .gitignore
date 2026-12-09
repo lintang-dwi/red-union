@@ -1,0 +1,35 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend
+node_modules/
+/frontend/dist/
+*.local
+
+# SQLite databases and WAL files (dev/runtime data)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs
+*.log
+logs/
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db

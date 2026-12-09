@@ -1,0 +1,20 @@
+[package]
+id = "redis-server"
+name = "Redis Server"
+category = "cache"
+version = "7.0"
+
+[source]
+type = "apt"
+trust_tier = "official"
+publisher = "Ubuntu Official Archive"
+repository_profile = "ubuntu-universe"
+repository_url = "https://packages.ubuntu.com/"
+keyring_path = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+supported_ubuntu = ["22.04", "24.04"]
+
+[install]
+packages = ["redis-server"]
+
+[service]
+name = "redis-server"

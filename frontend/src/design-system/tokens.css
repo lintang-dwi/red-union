@@ -1,0 +1,71 @@
+:root {
+  /* Brand Accent: Red Union Red */
+  --color-brand-primary: #d92626;
+  --color-brand-hover: #b91c1c;
+  --color-brand-active: #991b1b;
+  --color-brand-subtle: #fef2f2;
+  --color-brand-border: #fecaca;
+
+  /* Dark Structural Chrome (Sidebar & Brand Header) */
+  --color-chrome-bg: #111214;
+  --color-chrome-surface: #1a1c20;
+  --color-chrome-hover: #24272d;
+  --color-chrome-border: #2a2e35;
+  --color-chrome-text: #f3f4f6;
+  --color-chrome-text-muted: #9ca3af;
+
+  /* Light Content Surfaces */
+  --color-canvas: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f9fafb;
+  --color-border: #e2e5ea;
+  --color-border-strong: #cbd2d9;
+
+  /* Text Hierarchy (WCAG AA verified on #FFFFFF) */
+  --color-text-primary: #111827;
+  --color-text-secondary: #4b5563;
+  --color-text-muted: #6b7280;
+
+  /* Semantic Status Colors */
+  --color-status-healthy: #15803d;
+  --color-status-healthy-bg: #f0fdf4;
+  --color-status-healthy-border: #bbf7d0;
+
+  --color-status-warning: #b45309;
+  --color-status-warning-bg: #fffbeb;
+  --color-status-warning-border: #fde68a;
+
+  --color-status-critical: #b91c1c;
+  --color-status-critical-bg: #fef2f2;
+  --color-status-critical-border: #fecaca;
+
+  --color-status-info: #1f2937;
+  --color-status-info-bg: #f3f4f6;
+  --color-status-info-border: #d1d5db;
+
+  /* Flat Geometry */
+  --radius-none: 0px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --shadow-none: none;
+  --shadow-popover: 0 2px 8px rgba(17, 18, 20, 0.08);
+
+  /* Spacing Scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Layout Dimensions */
+  --sidebar-width: 248px;
+  --topbar-height: 56px;
+  --content-max-width: 1440px;
+
+  /* Typography */
+  --font-sans: "IBM Plex Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

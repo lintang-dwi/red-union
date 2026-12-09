@@ -1,0 +1,12 @@
+[package]
+name = "red-union-php-manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+red-union-operation-executor = { path = "../operation-executor" }
+red-union-operation-registry = { path = "../operation-registry" }
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

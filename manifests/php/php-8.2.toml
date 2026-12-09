@@ -1,0 +1,28 @@
+[package]
+id = "php-8.2"
+name = "PHP 8.2"
+category = "php"
+version = "8.2"
+
+[source]
+type = "apt"
+trust_tier = "vendor"
+publisher = "Ondrej Sury / Debian PHP Packaging"
+repository_profile = "sury-ubuntu-php"
+repository_url = "https://packages.sury.org/php/"
+keyring_path = "/usr/share/keyrings/red-union-php-sury.gpg"
+supported_ubuntu = ["22.04", "24.04"]
+
+[install]
+packages = [
+  "php8.2-cli",
+  "php8.2-fpm",
+  "php8.2-mysql",
+  "php8.2-curl",
+  "php8.2-mbstring",
+  "php8.2-xml",
+  "php8.2-zip"
+]
+
+[service]
+name = "php8.2-fpm"

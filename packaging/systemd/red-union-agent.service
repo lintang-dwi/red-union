@@ -1,0 +1,15 @@
+[Unit]
+Description=Red Union Remote Node Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/red-union
+EnvironmentFile=/etc/red-union/agent.env
+ExecStart=/usr/local/bin/red-union-agent
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

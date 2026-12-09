@@ -1,0 +1,24 @@
+[package]
+name = "red-union-job-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+red-union-core = { path = "../core" }
+red-union-database-manager = { path = "../database-manager" }
+red-union-operation-executor = { path = "../operation-executor" }
+red-union-operation-registry = { path = "../operation-registry" }
+red-union-package-manager = { path = "../package-manager" }
+red-union-php-manager = { path = "../php-manager" }
+red-union-provisioning = { path = "../provisioning" }
+red-union-system-adapter = { path = "../system-adapter" }
+red-union-webserver-manager = { path = "../webserver-manager" }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "red-union-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+ed25519-dalek.workspace = true
+red-union-core = { path = "../core" }
+red-union-security = { path = "../security" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
