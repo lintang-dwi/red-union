@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-vue-next";
 import { useFleetStore } from "@/stores/fleet";
+import SetupWizardView from "@/modules/settings/SetupWizardView.vue";
 
 interface NavItem {
   label: string;
@@ -51,6 +52,7 @@ const navGroups: NavGroup[] = [
       { label: "Web Servers", to: "/webservers", icon: HardDrive },
       { label: "Databases", to: "/databases", icon: Database },
       { label: "Websites", to: "/websites", icon: Globe },
+      { label: "DNS", to: "/dns", icon: Globe },
     ],
   },
   {
@@ -86,7 +88,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="ru-shell">
+  <SetupWizardView v-if="fleet.needsSetup" />
+  <div v-else class="ru-shell">
     <div
       v-if="mobileDrawerOpen"
       class="ru-backdrop"
@@ -138,9 +141,10 @@ onBeforeUnmount(() => {
             aria-hidden="true"
           />
           <span>
-            {{ fleet.health?.status === "ok" ? "Control Plane Online" : "Control Plane Offline" }}
+            {{ fleet.health?.status === "ok" ? "All systems operational" : "Control Plane offline" }}
           </span>
         </div>
+        <div class="ru-sidebar__version ru-mono">v{{ fleet.health?.version ?? "0.1.0" }}</div>
       </div>
     </aside>
 
@@ -291,19 +295,13 @@ onBeforeUnmount(() => {
 }
 
 .ru-nav__link--active {
-  background: var(--color-chrome-surface);
+  background: var(--color-brand-primary);
   color: #ffffff;
   font-weight: 600;
 }
 
 .ru-nav__link--active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--color-brand-primary);
+  display: none;
 }
 
 .ru-nav__label {
@@ -323,6 +321,15 @@ onBeforeUnmount(() => {
 .ru-sidebar__footer {
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--color-chrome-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ru-sidebar__version {
+  font-size: 11px;
+  color: var(--color-chrome-text-muted);
+  padding-left: 16px;
 }
 
 .ru-sidebar__status {

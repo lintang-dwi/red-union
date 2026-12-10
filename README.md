@@ -617,6 +617,13 @@ These projects and resources inform product direction and engineering choices. T
    - Repository: https://github.com/ovexro/dockpanel
 3. **Hyperion** — reference for Rust-based control-plane/worker architecture, SQLite usage, and signed remote operations.
    - Repository: https://github.com/nechodom/hyperion
+   - Detailed comparison: `docs/prd/hyperion-comparison.md`
+4. **aaPanel** — reference for per-instance PHP/runtime management UX and single-node hosting feature breadth.
+   - Repository: https://github.com/aaPanel/aaPanel
+   - Feature comparison: `docs/prd/aapanel-comparison.md`
+5. **1Panel App Store** — reference for structured application catalog metadata and versioned app definitions.
+   - Repository: https://github.com/1Panel-dev/appstore
+   - Comparison: `docs/prd/1panel-appstore-comparison.md`
 
 ### Rust and platform documentation
 

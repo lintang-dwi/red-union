@@ -43,6 +43,9 @@ pub enum AllowedBinary {
     Ufw,
     Df,
     Docker,
+    Setquota,
+    Rclone,
+    Usermod,
 }
 
 impl AllowedBinary {
@@ -73,6 +76,9 @@ impl AllowedBinary {
             Self::Ufw => "/usr/sbin/ufw",
             Self::Df => "/bin/df",
             Self::Docker => "/usr/bin/docker",
+            Self::Setquota => "/usr/sbin/setquota",
+            Self::Rclone => "/usr/bin/rclone",
+            Self::Usermod => "/usr/sbin/usermod",
         }
     }
 }
@@ -135,7 +141,7 @@ pub async fn execute_os_command(spec: &CommandSpec) -> Result<CommandOutput, Exe
     let bin = spec.binary.binary_name();
     tracing::debug!(
         binary = bin,
-        argc = spec.args.len(),
+        args = ?redact_args(&spec.args),
         "executing allowlisted binary"
     );
 
@@ -144,7 +150,13 @@ pub async fn execute_os_command(spec: &CommandSpec) -> Result<CommandOutput, Exe
         .env("DEBIAN_FRONTEND", "noninteractive")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
 
     let child = cmd.spawn()?;
     let output = tokio::time::timeout(spec.timeout, child.wait_with_output())
@@ -156,6 +168,22 @@ pub async fn execute_os_command(spec: &CommandSpec) -> Result<CommandOutput, Exe
         stdout: truncate_utf8(&output.stdout, MAX_OUTPUT_BYTES),
         stderr: truncate_utf8(&output.stderr, MAX_OUTPUT_BYTES),
     })
+}
+
+/// Masks arguments that may contain secrets before logging or error reporting.
+#[must_use]
+pub fn redact_args(args: &[String]) -> Vec<String> {
+    const MARKERS: [&str; 5] = ["authorization", "bearer", "token", "password", "secret"];
+    args.iter()
+        .map(|arg| {
+            let lc = arg.to_ascii_lowercase();
+            if MARKERS.iter().any(|m| lc.contains(m)) {
+                "<redacted>".to_string()
+            } else {
+                arg.clone()
+            }
+        })
+        .collect()
 }
 
 /// Rejects NUL bytes or newlines in process arguments.

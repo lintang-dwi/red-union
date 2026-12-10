@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod dns;
 pub mod error;
 pub mod health;
 pub mod jobs;
@@ -10,7 +11,7 @@ pub mod monitoring;
 pub mod nodes;
 pub mod websites;
 
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 
 use crate::app::AppState;
@@ -19,9 +20,24 @@ use crate::app::AppState;
 pub fn v1_router() -> Router<AppState> {
     Router::new()
         .route("/health", get(health::health_check))
+        .route("/setup/status", get(auth::setup_status))
+        .route("/setup/initialize", post(auth::setup_initialize))
         .route("/auth/login", post(auth::login))
         .route("/auth/me", get(auth::me))
         .route("/nodes", get(nodes::list_nodes))
+        .route(
+            "/nodes/{node_id}/capabilities",
+            get(nodes::get_node_capabilities).put(nodes::update_node_capabilities),
+        )
+        .route("/dns/zones", get(dns::list_zones).post(dns::create_zone))
+        .route(
+            "/dns/zones/{zone_id}/records",
+            get(dns::list_records).post(dns::create_record),
+        )
+        .route(
+            "/dns/zones/{zone_id}/records/{record_id}",
+            delete(dns::delete_record),
+        )
         .route("/nodes/{node_id}/revoke", post(agent::revoke_agent))
         .route("/enrollment-tokens", post(agent::create_enrollment_token))
         .route("/agent/enroll", post(agent::enroll_agent))

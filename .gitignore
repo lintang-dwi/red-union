@@ -33,3 +33,29 @@ logs/
 *.swp
 .DS_Store
 Thumbs.db
+/aapanel
+/hyperion
+/ispconfig
+/hestiaCP
+*.tsbuildinfo
+
+# Adoption & audit reports (local working docs)
+/docs/*-adoption/
+/docs/*-implementation/
+/docs/final-integration/
+/docs/frontend-completion/
+/docs/frontend-runtime-verification/
+/docs/frontend-test-foundation/
+/docs/api-client-hardening/
+/docs/prd/*-comparison.md
+*.tsbuildinfo
+
+# Adoption & audit reports (local working docs)
+/docs/*-adoption/
+/docs/*-implementation/
+/docs/final-integration/
+/docs/frontend-completion/
+/docs/frontend-runtime-verification/
+/docs/frontend-test-foundation/
+/docs/api-client-hardening/
+/docs/prd/*-comparison.md

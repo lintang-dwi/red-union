@@ -45,6 +45,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "atoi"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,6 +172,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -244,6 +263,15 @@ name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "core-foundation-sys"
@@ -1408,6 +1436,7 @@ dependencies = [
 name = "red-union-audit"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "serde",
  "serde_json",
@@ -1426,6 +1455,16 @@ dependencies = [
  "red-union-security",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "red-union-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1482,6 +1521,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "red-union-core",
+ "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
@@ -1570,6 +1610,7 @@ version = "0.1.0"
 dependencies = [
  "red-union-operation-executor",
  "red-union-operation-registry",
+ "red-union-system-adapter",
  "serde",
  "thiserror",
  "tokio",

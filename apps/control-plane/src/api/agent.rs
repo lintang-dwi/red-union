@@ -1,8 +1,9 @@
 //! Agent enrollment, RUAP heartbeat, signed job pull/report, and revocation endpoints.
 
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::Json;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use red_union_auth::Permission;
 use red_union_core::JobState;
 use red_union_job_engine::transition_job_state;
@@ -207,12 +208,39 @@ pub async fn agent_heartbeat(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-/// `GET /api/v1/agent/jobs/:node_id` — Returns signed queued jobs for an enrolled Agent.
+/// `GET /api/v1/agent/jobs/:node_id` — Returns signed queued jobs for an authenticated Agent.
 pub async fn pull_agent_jobs(
     State(state): State<AppState>,
     Path(node_id): Path<Uuid>,
+    headers: HeaderMap,
 ) -> Result<Json<Vec<SignedRuapMessage<DispatchedJob>>>, ApiError> {
-    let _agent_vk = load_active_agent_key(&state, node_id).await?;
+    let agent_vk = load_active_agent_key(&state, node_id).await?;
+
+    let ts_raw = headers
+        .get("x-ruap-timestamp")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ApiError::Unauthorized("Missing X-RUAP-Timestamp header.".into()))?;
+    let nonce = headers
+        .get("x-ruap-nonce")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ApiError::Unauthorized("Missing X-RUAP-Nonce header.".into()))?;
+    let sig_b64 = headers
+        .get("x-ruap-signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ApiError::Unauthorized("Missing X-RUAP-Signature header.".into()))?;
+
+    let ts = DateTime::parse_from_rfc3339(ts_raw)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|_| ApiError::Unauthorized("Invalid X-RUAP-Timestamp.".into()))?;
+
+    state
+        .replay_guard
+        .check_and_record(nonce, ts, Utc::now())
+        .map_err(|e| ApiError::Unauthorized(format!("RUAP replay check failed: {e}")))?;
+
+    let canonical = format!("{node_id}:{ts_raw}:{nonce}");
+    red_union_security::verify_payload(&agent_vk, &canonical, sig_b64)
+        .map_err(|e| ApiError::Unauthorized(format!("RUAP signature invalid: {e}")))?;
 
     let rows = sqlx::query(
         "SELECT id, idempotency_key, operation, parameters_json, actor, timeout_secs

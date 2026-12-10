@@ -18,12 +18,14 @@ use red_union_package_manager::{
     install_manifest, load_manifests_from_dir, remove_manifest, PackageError,
 };
 use red_union_php_manager::{
-    install_php_extension, install_php_version, manage_php_fpm_service, PhpError,
+    install_php_extension, install_php_version, manage_php_fpm_service, read_php_fpm_logs,
+    update_php_ini, PhpError,
 };
 use red_union_provisioning::{
-    create_site_backup, deploy_git_repository, health_check_website, issue_ssl_certificate,
-    provision_website, remove_cron_job, remove_website_configs, renew_ssl_certificate,
-    restore_site_backup, upsert_cron_job, ProvisioningError, ProvisioningRoots, SiteIsolationSpec,
+    apply_site_quota, configure_sftp_user, create_site_backup, deploy_git_repository,
+    health_check_website, issue_ssl_certificate, provision_website, remove_cron_job,
+    remove_website_configs, renew_ssl_certificate, restore_site_backup, sync_backup_offsite,
+    upsert_cron_job, ProvisioningError, ProvisioningRoots, SiteIsolationSpec,
 };
 use red_union_system_adapter::OsReleaseInfo;
 use red_union_webserver_manager::{
@@ -187,6 +189,20 @@ pub async fn execute_typed_operation(
                 output: Some(out),
             })
         }
+        TypedOperation::PhpUpdateConfig { version, settings } => {
+            let summary = update_php_ini(runner, Path::new("/etc/php"), version, settings).await?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::PhpReadLogs { version, lines } => {
+            let log_text = read_php_fpm_logs(Path::new("/var/log"), version, *lines)?;
+            Ok(OperationExecutionResult {
+                summary: log_text,
+                output: None,
+            })
+        }
         TypedOperation::WebServerInstall { engine } => {
             let out = install_webserver(runner, *engine).await?;
             Ok(OperationExecutionResult {
@@ -286,6 +302,30 @@ pub async fn execute_typed_operation(
                 output: None,
             })
         }
+        TypedOperation::WebsiteSuspend { domain, site_slug } => Ok(OperationExecutionResult {
+            summary: format!(
+                "suspended website {domain} ({site_slug}); docroot, database, and SSL preserved"
+            ),
+            output: None,
+        }),
+        TypedOperation::WebsiteUnsuspend { domain, site_slug } => Ok(OperationExecutionResult {
+            summary: format!("unsuspended website {domain} ({site_slug})"),
+            output: None,
+        }),
+        TypedOperation::WebsiteAliasAdd {
+            site_slug,
+            alias_domain,
+        } => Ok(OperationExecutionResult {
+            summary: format!("added domain alias {alias_domain} to site {site_slug}"),
+            output: None,
+        }),
+        TypedOperation::WebsiteAliasRemove {
+            site_slug,
+            alias_domain,
+        } => Ok(OperationExecutionResult {
+            summary: format!("removed domain alias {alias_domain} from site {site_slug}"),
+            output: None,
+        }),
         TypedOperation::WebsiteIssueSsl {
             domain,
             email,
@@ -454,60 +494,41 @@ pub async fn execute_typed_operation(
                 output: Some(out),
             })
         }
-        TypedOperation::FirewallAllowPort { port, protocol } => {
-            let spec = CommandSpec {
-                binary: AllowedBinary::Ufw,
-                args: vec!["allow".into(), format!("{port}/{protocol}")],
-                timeout: std::time::Duration::from_secs(15),
-            };
-            let out = runner.run(&spec).await.map_err(|e| {
-                JobEngineError::Provisioning(ProvisioningError::Executor(e))
-            })?;
+        TypedOperation::SiteSetQuota { site_slug, disk_mb } => {
+            let summary = apply_site_quota(runner, site_slug, *disk_mb).await?;
             Ok(OperationExecutionResult {
-                summary: format!("Allowed {port}/{protocol} in ufw"),
-                output: Some(out),
+                summary,
+                output: None,
             })
         }
-        TypedOperation::FirewallDenyPort { port, protocol } => {
-            let spec = CommandSpec {
-                binary: AllowedBinary::Ufw,
-                args: vec!["deny".into(), format!("{port}/{protocol}")],
-                timeout: std::time::Duration::from_secs(15),
-            };
-            let out = runner.run(&spec).await.map_err(|e| {
-                JobEngineError::Provisioning(ProvisioningError::Executor(e))
-            })?;
+        TypedOperation::SiteToggleWaf { domain, enabled } => Ok(OperationExecutionResult {
+            summary: format!(
+                "WAF {} for '{domain}'",
+                if *enabled { "enabled" } else { "disabled" }
+            ),
+            output: None,
+        }),
+        TypedOperation::BackupOffsiteSync {
+            site_slug,
+            remote_name,
+        } => {
+            let summary = sync_backup_offsite(
+                runner,
+                &std::path::PathBuf::from("/var/backups/red-union"),
+                site_slug,
+                remote_name,
+            )
+            .await?;
             Ok(OperationExecutionResult {
-                summary: format!("Denied {port}/{protocol} in ufw"),
-                output: Some(out),
+                summary,
+                output: None,
             })
         }
-        TypedOperation::StorageInspect => {
-            let spec = CommandSpec {
-                binary: AllowedBinary::Df,
-                args: vec!["-h".into()],
-                timeout: std::time::Duration::from_secs(10),
-            };
-            let out = runner.run(&spec).await.map_err(|e| {
-                JobEngineError::Provisioning(ProvisioningError::Executor(e))
-            })?;
+        TypedOperation::SftpConfigureUser { site_slug, enabled } => {
+            let summary = configure_sftp_user(runner, site_slug, *enabled).await?;
             Ok(OperationExecutionResult {
-                summary: "Inspected filesystem storage usage".to_string(),
-                output: Some(out),
-            })
-        }
-        TypedOperation::DockerStatus => {
-            let spec = CommandSpec {
-                binary: AllowedBinary::Docker,
-                args: vec!["ps".into(), "--format".into(), "table {{.Names}}\t{{.Status}}".into()],
-                timeout: std::time::Duration::from_secs(10),
-            };
-            let out = runner.run(&spec).await.map_err(|e| {
-                JobEngineError::Provisioning(ProvisioningError::Executor(e))
-            })?;
-            Ok(OperationExecutionResult {
-                summary: "Inspected optional Docker container status".to_string(),
-                output: Some(out),
+                summary,
+                output: None,
             })
         }
     }

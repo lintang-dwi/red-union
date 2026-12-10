@@ -7,7 +7,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use red_union_core::{JobState, JobSummary, NodeRole, NodeStatus, NodeSummary};
+use red_union_core::{
+    JobState, JobSummary, NodeCapabilities, NodeRole, NodeStatus, NodeSummary, ServiceRole,
+};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Row, SqlitePool};
 use thiserror::Error;
@@ -112,6 +114,86 @@ pub async fn list_nodes(pool: &SqlitePool) -> Result<Vec<NodeSummary>, DatabaseE
     .await?;
 
     rows.iter().map(row_to_node_summary).collect()
+}
+
+/// Fetches declared service capabilities for a node, returning defaults if none are stored yet.
+pub async fn get_node_capabilities(
+    pool: &SqlitePool,
+    node_id: Uuid,
+) -> Result<NodeCapabilities, DatabaseError> {
+    let row = sqlx::query(
+        "SELECT roles_json, php_versions_json, web_servers_json, databases_json
+         FROM node_capabilities
+         WHERE node_id = ?1",
+    )
+    .bind(node_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(row) = row {
+        let roles: Vec<ServiceRole> = serde_json::from_str(row.try_get::<&str, _>("roles_json")?)
+            .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+        let php_versions: Vec<String> =
+            serde_json::from_str(row.try_get::<&str, _>("php_versions_json")?)
+                .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+        let web_servers: Vec<String> =
+            serde_json::from_str(row.try_get::<&str, _>("web_servers_json")?)
+                .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+        let databases: Vec<String> =
+            serde_json::from_str(row.try_get::<&str, _>("databases_json")?)
+                .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+        Ok(NodeCapabilities {
+            roles,
+            php_versions,
+            web_servers,
+            databases,
+        })
+    } else {
+        Ok(NodeCapabilities {
+            roles: vec![ServiceRole::Web, ServiceRole::Database],
+            php_versions: vec![],
+            web_servers: vec!["nginx".to_string()],
+            databases: vec!["mariadb".to_string()],
+        })
+    }
+}
+
+/// Persists service capabilities for a node.
+pub async fn upsert_node_capabilities(
+    pool: &SqlitePool,
+    node_id: Uuid,
+    caps: &NodeCapabilities,
+) -> Result<(), DatabaseError> {
+    let now = Utc::now().to_rfc3339();
+    let roles_json = serde_json::to_string(&caps.roles)
+        .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+    let php_json = serde_json::to_string(&caps.php_versions)
+        .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+    let web_json = serde_json::to_string(&caps.web_servers)
+        .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+    let db_json = serde_json::to_string(&caps.databases)
+        .map_err(|e| DatabaseError::CorruptRecord(e.to_string()))?;
+
+    sqlx::query(
+        "INSERT INTO node_capabilities (node_id, roles_json, php_versions_json, web_servers_json, databases_json, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(node_id) DO UPDATE SET
+           roles_json = excluded.roles_json,
+           php_versions_json = excluded.php_versions_json,
+           web_servers_json = excluded.web_servers_json,
+           databases_json = excluded.databases_json,
+           updated_at = excluded.updated_at",
+    )
+    .bind(node_id.to_string())
+    .bind(roles_json)
+    .bind(php_json)
+    .bind(web_json)
+    .bind(db_json)
+    .bind(now)
+    .execute(pool)
+    .await?;
+
+    Ok(())
 }
 
 /// Lists recent jobs ordered newest first.

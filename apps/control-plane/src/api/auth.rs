@@ -175,3 +175,58 @@ pub async fn login(
 pub async fn me(AuthUser(principal): AuthUser) -> Json<Principal> {
     Json(principal)
 }
+
+#[derive(Debug, Serialize)]
+pub struct SetupStatusResponse {
+    pub needs_setup: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetupInitRequest {
+    pub username: String,
+    pub password: String,
+}
+
+/// `GET /api/v1/setup/status` — Returns `needs_setup: true` when no users exist yet.
+pub async fn setup_status(
+    State(state): State<AppState>,
+) -> Result<Json<SetupStatusResponse>, ApiError> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.db)
+        .await?;
+    Ok(Json(SetupStatusResponse {
+        needs_setup: count == 0,
+    }))
+}
+
+/// `POST /api/v1/setup/initialize` — Creates the initial Admin user once;
+/// automatically disabled once any user exists.
+pub async fn setup_initialize(
+    State(state): State<AppState>,
+    Json(req): Json<SetupInitRequest>,
+) -> Result<Json<LoginResponse>, ApiError> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&state.db)
+        .await?;
+    if count > 0 {
+        return Err(ApiError::Forbidden(
+            "Initial setup has already been completed.".to_string(),
+        ));
+    }
+
+    if req.username.trim().len() < 3 || req.password.len() < 8 {
+        return Err(ApiError::BadRequest(
+            "Username must be >= 3 chars and password >= 8 chars.".to_string(),
+        ));
+    }
+
+    ensure_bootstrap_user(&state.db, req.username.trim(), &req.password, Role::Admin).await?;
+    login(
+        State(state),
+        Json(LoginRequest {
+            username: req.username.trim().to_string(),
+            password: req.password,
+        }),
+    )
+    .await
+}

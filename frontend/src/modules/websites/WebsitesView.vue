@@ -13,6 +13,8 @@ const gitSiteSlug = ref("");
 const gitRepoUrl = ref("");
 const gitBranch = ref("main");
 const gitRunComposer = ref(true);
+const aliasSiteSlug = ref("");
+const aliasDomain = ref("");
 const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const busy = ref(false);
@@ -114,6 +116,48 @@ async function submitGitDeploy(): Promise<void> {
     feedback.value = `Queued git.deploy (job ${res.job.id}) for ${gitSiteSlug.value} on ${target.hostname}.`;
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : "Failed to queue git deploy.";
+  }
+}
+
+async function dispatchSiteLifecycle(
+  operation: "website.suspend" | "website.unsuspend",
+  site: { node_id: string; domain: string; site_slug: string },
+): Promise<void> {
+  feedback.value = null;
+  errorMsg.value = null;
+  try {
+    const res = await fleet.dispatchJob({
+      node_id: site.node_id,
+      operation,
+      parameters: { domain: site.domain, site_slug: site.site_slug },
+    });
+    feedback.value = `Queued ${operation} (job ${res.job.id}) for ${site.domain}.`;
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : `Failed to queue ${operation}.`;
+  }
+}
+
+async function dispatchDomainAlias(operation: "website.alias_add" | "website.alias_remove"): Promise<void> {
+  const target = fleet.targetNodeForAction;
+  if (!target) {
+    errorMsg.value = "No target node selected.";
+    return;
+  }
+  feedback.value = null;
+  errorMsg.value = null;
+  try {
+    const res = await fleet.dispatchJob({
+      node_id: target.id,
+      operation,
+      parameters: {
+        site_slug: aliasSiteSlug.value.trim(),
+        alias_domain: aliasDomain.value.trim().toLowerCase(),
+      },
+    });
+    feedback.value = `Queued ${operation} (job ${res.job.id}) for ${aliasDomain.value}.`;
+    aliasDomain.value = "";
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : `Failed to queue ${operation}.`;
   }
 }
 </script>
@@ -266,6 +310,30 @@ async function submitGitDeploy(): Promise<void> {
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="ru-surface" style="padding: 16px;">
+      <div class="ru-eyebrow" style="margin-bottom: 8px;">Website Lifecycle & Domain Aliases</div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <input v-model="aliasSiteSlug" type="text" class="ru-input" placeholder="site_slug (e.g. app1)" />
+        <input v-model="aliasDomain" type="text" class="ru-input" placeholder="alias.example.com" />
+        <button type="button" class="ru-btn ru-btn--primary" @click="dispatchDomainAlias('website.alias_add')">
+          Add Alias
+        </button>
+        <button type="button" class="ru-btn" @click="dispatchDomainAlias('website.alias_remove')">
+          Remove Alias
+        </button>
+      </div>
+      <div v-if="visibleWebsites.length > 0" style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
+        <template v-for="w in visibleWebsites" :key="w.id">
+          <button type="button" class="ru-btn" @click="dispatchSiteLifecycle('website.suspend', w)">
+            Suspend {{ w.domain }}
+          </button>
+          <button type="button" class="ru-btn" @click="dispatchSiteLifecycle('website.unsuspend', w)">
+            Unsuspend {{ w.domain }}
+          </button>
+        </template>
+      </div>
     </div>
   </section>
 </template>

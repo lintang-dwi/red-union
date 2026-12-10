@@ -29,6 +29,8 @@ pub struct PackageManifest {
     pub source: SourceSpec,
     pub install: InstallSpec,
     pub service: Option<ServiceSpec>,
+    #[serde(default)]
+    pub health_check: Option<HealthCheckSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +57,14 @@ pub struct SourceSpec {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstallSpec {
     pub packages: Vec<String>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthCheckSpec {
+    pub kind: String,
+    pub target: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

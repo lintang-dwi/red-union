@@ -26,13 +26,14 @@ export const useFleetStore = defineStore("fleet", () => {
   const loading = ref<boolean>(false);
   const error = ref<string | null>(null);
   const sseConnected = ref<boolean>(false);
+  const needsSetup = ref<boolean>(false);
 
   const authToken = ref<string | null>(
     typeof window !== "undefined" ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : null,
   );
   const currentUser = ref<Principal | null>(null);
 
-  let eventSource: EventSource | null = null;
+  let eventSource: { close: () => void } | null = null;
 
   const selectedNode = computed<NodeSummary | null>(() => {
     if (selectedNodeId.value === "all") return null;
@@ -65,18 +66,20 @@ export const useFleetStore = defineStore("fleet", () => {
     error.value = null;
 
     try {
-      const [healthRes, nodesRes, jobsRes, manifestsRes, websitesRes] = await Promise.all([
+      const [healthRes, nodesRes, jobsRes, manifestsRes, websitesRes, setupRes] = await Promise.all([
         controlPlaneApi.getHealth(),
         controlPlaneApi.listNodes(),
         controlPlaneApi.listJobs(50),
         controlPlaneApi.listManifests(),
         controlPlaneApi.listWebsites(),
+        fetch("/api/v1/setup/status").then((r) => (r.ok ? r.json() : { needs_setup: false })),
       ]);
       health.value = healthRes;
       nodes.value = nodesRes.nodes;
       jobs.value = jobsRes.jobs;
       manifests.value = manifestsRes.manifests;
       websites.value = websitesRes.websites;
+      needsSetup.value = Boolean((setupRes as { needs_setup?: boolean }).needs_setup);
 
       if (authToken.value) {
         try {
@@ -130,7 +133,7 @@ export const useFleetStore = defineStore("fleet", () => {
   }
 
   function connectJobStream(): void {
-    if (eventSource || typeof EventSource === "undefined") return;
+    if (eventSource || !authToken.value) return;
     eventSource = controlPlaneApi.subscribeJobsStream(
       (ev) => {
         const idx = jobs.value.findIndex((j) => j.id === ev.job_id);
@@ -147,6 +150,7 @@ export const useFleetStore = defineStore("fleet", () => {
       (connected) => {
         sseConnected.value = connected;
       },
+      authToken.value,
     );
   }
 
@@ -174,6 +178,7 @@ export const useFleetStore = defineStore("fleet", () => {
     loading,
     error,
     sseConnected,
+    needsSetup,
     authToken,
     currentUser,
     refreshAll,

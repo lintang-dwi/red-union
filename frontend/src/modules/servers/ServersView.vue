@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import NodeCapabilitiesPanel from "./NodeCapabilitiesPanel.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 
@@ -7,6 +8,7 @@ const fleet = useFleetStore();
 const issuedToken = ref<{ enrollment_token: string; expires_at: string } | null>(null);
 const serverError = ref<string | null>(null);
 const busy = ref(false);
+const selectedNode = ref<{ id: string; hostname: string } | null>(null);
 
 async function issueEnrollmentToken(): Promise<void> {
   if (!fleet.authToken) {
@@ -131,6 +133,11 @@ async function revokeAgent(nodeId: string): Promise<void> {
         </tbody>
       </table>
     </div>
+    <NodeCapabilitiesPanel
+      v-if="fleet.nodes.length > 0"
+      :node-id="(selectedNode ?? fleet.nodes[0]).id"
+      :hostname="(selectedNode ?? fleet.nodes[0]).hostname"
+    />
   </section>
 </template>
 

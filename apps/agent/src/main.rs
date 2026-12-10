@@ -79,13 +79,25 @@ async fn main() -> anyhow::Result<()> {
             tracing::warn!(error = %err, "heartbeat failed; local hosting services remain autonomous");
         }
 
-        // Poll for signed jobs queued for this Agent.
+        // Poll for signed jobs queued for this Agent with Ed25519 request auth.
         let pull_url = format!(
             "{}/api/v1/agent/jobs/{}",
             cfg.master_url.trim_end_matches('/'),
             identity.node_id
         );
-        if let Ok(resp) = client.get(&pull_url).send().await {
+        let ts = chrono::Utc::now().to_rfc3339();
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let canonical = format!("{}:{}:{}", identity.node_id, ts, nonce);
+        let sig = red_union_security::sign_payload(&signing_key, &canonical).unwrap_or_default();
+
+        if let Ok(resp) = client
+            .get(&pull_url)
+            .header("x-ruap-timestamp", &ts)
+            .header("x-ruap-nonce", &nonce)
+            .header("x-ruap-signature", &sig)
+            .send()
+            .await
+        {
             if let Ok(jobs) = resp.json::<Vec<SignedRuapMessage<DispatchedJob>>>().await {
                 for signed_job in jobs {
                     let ctx = AgentExecutionContext {

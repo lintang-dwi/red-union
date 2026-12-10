@@ -61,6 +61,10 @@ name = "phase5_integration"
 path = "../../tests/integration/phase5_infra.rs"
 
 [[test]]
+name = "hyperion_parity"
+path = "../../tests/integration/hyperion_parity.rs"
+
+[[test]]
 name = "ruap_protocol"
 path = "../../tests/protocol/ruap_security.rs"
 

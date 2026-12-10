@@ -209,7 +209,8 @@ pub async fn provision_website(
     };
     run_checked(runner, &chmod).await?;
 
-    // 3. Optional isolated PHP-FPM pool with validation & rollback.
+    // 3. Optional isolated PHP-FPM pool with validation & transactional rollback.
+    let mut created_pool_path: Option<PathBuf> = None;
     if let (Some(ver), Some(pool_cfg)) = (spec.php_version.as_deref(), render_php_fpm_pool(spec)) {
         let pool_dir = roots.php_etc_root.join(ver).join("fpm").join("pool.d");
         std::fs::create_dir_all(&pool_dir).map_err(SystemAdapterError::Io)?;
@@ -223,12 +224,16 @@ pub async fn provision_website(
         if let Err(err) = manage_php_fpm_service(runner, ver, ServiceAction::Reload).await {
             if let Some(bak) = backup {
                 let _ = restore_backup(&pool_path, &bak);
+            } else {
+                let _ = std::fs::remove_file(&pool_path);
             }
+            let _ = std::fs::remove_dir_all(&site_dir);
             return Err(err.into());
         }
+        created_pool_path = Some(pool_path);
     }
 
-    // 4. Web server virtual host with config test & rollback.
+    // 4. Web server virtual host with config test & transactional multi-step rollback.
     let (vhost_path, allowed_root, vhost_body) = match webserver {
         WebServerEngine::Nginx => {
             std::fs::create_dir_all(&roots.nginx_sites_dir).map_err(SystemAdapterError::Io)?;
@@ -248,14 +253,21 @@ pub async fn provision_website(
         }
     };
 
-    apply_config_safely(
+    if let Err(err) = apply_config_safely(
         runner,
         webserver,
         &vhost_path,
         &[allowed_root],
         vhost_body.as_bytes(),
     )
-    .await?;
+    .await
+    {
+        if let Some(pool_path) = created_pool_path {
+            let _ = std::fs::remove_file(pool_path);
+        }
+        let _ = std::fs::remove_dir_all(&site_dir);
+        return Err(err.into());
+    }
 
     Ok(format!(
         "Provisioned '{}' (user={}, docroot={})",
@@ -542,6 +554,82 @@ pub async fn deploy_git_repository(
     }
 
     Ok(format!("Deployed '{repo_url}' ({branch}) to '{site_slug}'"))
+}
+
+/// Applies kernel-enforced disk quota (`setquota`) for `ru_<site_slug>`.
+pub async fn apply_site_quota(
+    runner: &dyn CommandRunner,
+    site_slug: &str,
+    disk_mb: u32,
+) -> Result<String, ProvisioningError> {
+    validate_site_slug(site_slug)?;
+    let blocks_kb = u64::from(disk_mb) * 1024;
+    let spec = CommandSpec {
+        binary: AllowedBinary::Setquota,
+        args: vec![
+            "-u".into(),
+            format!("ru_{site_slug}"),
+            blocks_kb.to_string(),
+            blocks_kb.to_string(),
+            "0".into(),
+            "0".into(),
+            "/".into(),
+        ],
+        timeout: Duration::from_secs(15),
+    };
+    run_checked(runner, &spec).await?;
+    Ok(format!(
+        "Applied {disk_mb} MB disk quota for 'ru_{site_slug}'"
+    ))
+}
+
+/// Syncs site backups off-site using `rclone copy` to a configured remote.
+pub async fn sync_backup_offsite(
+    runner: &dyn CommandRunner,
+    backups_root: &Path,
+    site_slug: &str,
+    remote_name: &str,
+) -> Result<String, ProvisioningError> {
+    validate_site_slug(site_slug)?;
+    validate_slug(remote_name, "remote_name")?;
+    let archive = backups_root.join(format!("{site_slug}-backup.tar.gz"));
+    let spec = CommandSpec {
+        binary: AllowedBinary::Rclone,
+        args: vec![
+            "copy".into(),
+            archive.to_string_lossy().into_owned(),
+            format!("{remote_name}:red-union-backups/{site_slug}"),
+        ],
+        timeout: Duration::from_secs(300),
+    };
+    run_checked(runner, &spec).await?;
+    Ok(format!(
+        "Synced backup for '{site_slug}' to off-site remote '{remote_name}'"
+    ))
+}
+
+/// Enables or disables SFTP access for `ru_<site_slug>` via `usermod`.
+pub async fn configure_sftp_user(
+    runner: &dyn CommandRunner,
+    site_slug: &str,
+    enabled: bool,
+) -> Result<String, ProvisioningError> {
+    validate_site_slug(site_slug)?;
+    let shell = if enabled {
+        "/usr/lib/openssh/sftp-server"
+    } else {
+        "/usr/sbin/nologin"
+    };
+    let spec = CommandSpec {
+        binary: AllowedBinary::Usermod,
+        args: vec!["--shell".into(), shell.into(), format!("ru_{site_slug}")],
+        timeout: Duration::from_secs(15),
+    };
+    run_checked(runner, &spec).await?;
+    Ok(format!(
+        "SFTP {} for 'ru_{site_slug}'",
+        if enabled { "enabled" } else { "disabled" }
+    ))
 }
 
 async fn run_checked(

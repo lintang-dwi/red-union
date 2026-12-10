@@ -162,6 +162,7 @@ pub async fn create_job(
 /// `GET /api/v1/jobs/stream` — Server-Sent Events stream for real-time job updates.
 pub async fn stream_jobs(
     State(state): State<AppState>,
+    AuthUser(_principal): AuthUser,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = state.job_bus.subscribe();
     let stream = BroadcastStream::new(rx).filter_map(|msg| match msg {

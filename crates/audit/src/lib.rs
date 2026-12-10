@@ -7,6 +7,9 @@ use sqlx::{Row, SqlitePool};
 use thiserror::Error;
 use uuid::Uuid;
 
+/// Genesis hash for the first row in the tamper-evident audit chain.
+pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
 /// Keys whose values must always be redacted before writing audit records.
 const SECRET_KEYS: &[&str] = &[
     "password",
@@ -77,9 +80,30 @@ pub async fn record_event(
     let sanitized = sanitize_json(raw_params);
     let sanitized_str = serde_json::to_string(&sanitized)?;
 
+    let mut tx = pool.begin().await?;
+    let prev: Option<(String,)> =
+        sqlx::query_as("SELECT row_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+    let prev_hash = prev
+        .map(|(h,)| h)
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| GENESIS_HASH.to_string());
+
+    let created_str = created_at.to_rfc3339();
+    let row_hash = compute_audit_hash(
+        &prev_hash,
+        &created_str,
+        actor,
+        node_id.map(|u| u.to_string()).as_deref(),
+        operation,
+        &sanitized_str,
+        outcome,
+    );
+
     sqlx::query(
-        "INSERT INTO audit_events (id, actor, node_id, operation, sanitized_params_json, outcome, details, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO audit_events (id, actor, node_id, operation, sanitized_params_json, outcome, details, created_at, prev_hash, row_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )
     .bind(id.to_string())
     .bind(actor)
@@ -88,9 +112,12 @@ pub async fn record_event(
     .bind(&sanitized_str)
     .bind(outcome)
     .bind(details)
-    .bind(created_at.to_rfc3339())
-    .execute(pool)
+    .bind(&created_str)
+    .bind(&prev_hash)
+    .bind(&row_hash)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     Ok(AuditEvent {
         id,
@@ -147,6 +174,32 @@ pub async fn list_events(pool: &SqlitePool, limit: i64) -> Result<Vec<AuditEvent
     }
 
     Ok(events)
+}
+
+fn compute_audit_hash(
+    prev_hash: &str,
+    created_at: &str,
+    actor: &str,
+    node_id: Option<&str>,
+    operation: &str,
+    sanitized_params: &str,
+    outcome: &str,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(prev_hash.as_bytes());
+    hasher.update(b"|");
+    hasher.update(created_at.as_bytes());
+    hasher.update(b"|");
+    hasher.update(actor.as_bytes());
+    hasher.update(b"|");
+    hasher.update(node_id.unwrap_or("").as_bytes());
+    hasher.update(b"|");
+    hasher.update(operation.as_bytes());
+    hasher.update(b"|");
+    hasher.update(sanitized_params.as_bytes());
+    hasher.update(b"|");
+    hasher.update(outcome.as_bytes());
+    hasher.finalize().to_hex().to_string()
 }
 
 #[cfg(test)]

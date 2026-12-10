@@ -82,6 +82,14 @@ pub enum TypedOperation {
         version: String,
         extension: String,
     },
+    PhpUpdateConfig {
+        version: String,
+        settings: Vec<(String, String)>,
+    },
+    PhpReadLogs {
+        version: String,
+        lines: u16,
+    },
     WebServerInstall {
         engine: WebServerEngine,
     },
@@ -124,6 +132,22 @@ pub enum TypedOperation {
         site_slug: String,
         webserver: WebServerEngine,
         php_version: Option<String>,
+    },
+    WebsiteSuspend {
+        domain: String,
+        site_slug: String,
+    },
+    WebsiteUnsuspend {
+        domain: String,
+        site_slug: String,
+    },
+    WebsiteAliasAdd {
+        site_slug: String,
+        alias_domain: String,
+    },
+    WebsiteAliasRemove {
+        site_slug: String,
+        alias_domain: String,
     },
     WebsiteRemove {
         domain: String,
@@ -176,6 +200,22 @@ pub enum TypedOperation {
     },
     StorageInspect,
     DockerStatus,
+    SiteSetQuota {
+        site_slug: String,
+        disk_mb: u32,
+    },
+    SiteToggleWaf {
+        domain: String,
+        enabled: bool,
+    },
+    BackupOffsiteSync {
+        site_slug: String,
+        remote_name: String,
+    },
+    SftpConfigureUser {
+        site_slug: String,
+        enabled: bool,
+    },
 }
 
 impl TypedOperation {
@@ -189,6 +229,8 @@ impl TypedOperation {
             Self::PhpInstallVersion { .. } => "php.install_version",
             Self::PhpManageService { .. } => "php.manage_service",
             Self::PhpInstallExtension { .. } => "php.install_extension",
+            Self::PhpUpdateConfig { .. } => "php.update_config",
+            Self::PhpReadLogs { .. } => "php.read_logs",
             Self::WebServerInstall { .. } => "webserver.install",
             Self::WebServerTestConfig { .. } => "webserver.test_config",
             Self::WebServerManageService { .. } => "webserver.manage_service",
@@ -199,6 +241,10 @@ impl TypedOperation {
             Self::DatabaseUserCreate { .. } => "database.user_create",
             Self::DatabaseUserDrop { .. } => "database.user_drop",
             Self::WebsiteProvision { .. } => "website.provision",
+            Self::WebsiteSuspend { .. } => "website.suspend",
+            Self::WebsiteUnsuspend { .. } => "website.unsuspend",
+            Self::WebsiteAliasAdd { .. } => "website.alias_add",
+            Self::WebsiteAliasRemove { .. } => "website.alias_remove",
             Self::WebsiteRemove { .. } => "website.remove",
             Self::WebsiteIssueSsl { .. } => "website.issue_ssl",
             Self::WebsiteRenewSsl { .. } => "website.renew_ssl",
@@ -212,6 +258,10 @@ impl TypedOperation {
             Self::FirewallDenyPort { .. } => "firewall.deny_port",
             Self::StorageInspect => "storage.inspect",
             Self::DockerStatus => "docker.status",
+            Self::SiteSetQuota { .. } => "website.set_quota",
+            Self::SiteToggleWaf { .. } => "website.toggle_waf",
+            Self::BackupOffsiteSync { .. } => "backup.offsite_sync",
+            Self::SftpConfigureUser { .. } => "sftp.configure_user",
         }
     }
 
@@ -245,6 +295,28 @@ impl TypedOperation {
             "php.install_extension" => Self::PhpInstallExtension {
                 version: req_str(params, "version")?,
                 extension: req_str(params, "extension")?,
+            },
+            "php.update_config" => {
+                let version = req_str(params, "version")?;
+                let obj = params
+                    .get("settings")
+                    .and_then(|v| v.as_object())
+                    .ok_or_else(|| {
+                        RegistryError::InvalidParameters("missing object 'settings'".into())
+                    })?;
+                let mut settings = Vec::with_capacity(obj.len());
+                for (k, v) in obj {
+                    let val = v
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| v.to_string());
+                    settings.push((k.clone(), val));
+                }
+                Self::PhpUpdateConfig { version, settings }
+            }
+            "php.read_logs" => Self::PhpReadLogs {
+                version: req_str(params, "version")?,
+                lines: params.get("lines").and_then(|v| v.as_u64()).unwrap_or(100) as u16,
             },
             "webserver.install" => Self::WebServerInstall {
                 engine: req_engine(params)?,
@@ -303,6 +375,22 @@ impl TypedOperation {
                     .and_then(|v| v.as_str())
                     .unwrap_or("localhost")
                     .to_string(),
+            },
+            "website.suspend" => Self::WebsiteSuspend {
+                domain: req_str(params, "domain")?,
+                site_slug: req_str(params, "site_slug")?,
+            },
+            "website.unsuspend" => Self::WebsiteUnsuspend {
+                domain: req_str(params, "domain")?,
+                site_slug: req_str(params, "site_slug")?,
+            },
+            "website.alias_add" => Self::WebsiteAliasAdd {
+                site_slug: req_str(params, "site_slug")?,
+                alias_domain: req_str(params, "alias_domain")?,
+            },
+            "website.alias_remove" => Self::WebsiteAliasRemove {
+                site_slug: req_str(params, "site_slug")?,
+                alias_domain: req_str(params, "alias_domain")?,
             },
             "website.provision" => Self::WebsiteProvision {
                 domain: req_str(params, "domain")?,
@@ -404,6 +492,32 @@ impl TypedOperation {
             },
             "storage.inspect" => Self::StorageInspect,
             "docker.status" => Self::DockerStatus,
+            "website.set_quota" => Self::SiteSetQuota {
+                site_slug: req_str(params, "site_slug")?,
+                disk_mb: params
+                    .get("disk_mb")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| RegistryError::InvalidParameters("missing disk_mb".into()))?
+                    as u32,
+            },
+            "website.toggle_waf" => Self::SiteToggleWaf {
+                domain: req_str(params, "domain")?,
+                enabled: params
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+            },
+            "backup.offsite_sync" => Self::BackupOffsiteSync {
+                site_slug: req_str(params, "site_slug")?,
+                remote_name: req_str(params, "remote_name")?,
+            },
+            "sftp.configure_user" => Self::SftpConfigureUser {
+                site_slug: req_str(params, "site_slug")?,
+                enabled: params
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+            },
             other => return Err(RegistryError::UnknownOperation(other.to_string())),
         };
 
@@ -424,6 +538,39 @@ impl TypedOperation {
                 validate_php_version(version)?;
                 validate_slug(extension, "extension")
             }
+            Self::PhpUpdateConfig { version, settings } => {
+                validate_php_version(version)?;
+                if settings.is_empty() {
+                    return Err(RegistryError::InvalidParameters(
+                        "settings must not be empty".into(),
+                    ));
+                }
+                for (k, v) in settings {
+                    if !matches!(
+                        k.as_str(),
+                        "max_execution_time"
+                            | "memory_limit"
+                            | "post_max_size"
+                            | "upload_max_filesize"
+                            | "display_errors"
+                            | "date.timezone"
+                            | "disable_functions"
+                            | "session.save_handler"
+                            | "session.save_path"
+                    ) {
+                        return Err(RegistryError::InvalidParameters(format!(
+                            "disallowed php.ini key '{k}'"
+                        )));
+                    }
+                    if v.contains('\n') || v.contains('\r') || v.contains('\0') {
+                        return Err(RegistryError::InvalidParameters(
+                            "php.ini value contains control characters".into(),
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            Self::PhpReadLogs { version, .. } => validate_php_version(version),
             Self::WebServerInstall { .. }
             | Self::WebServerTestConfig { .. }
             | Self::WebServerManageService { .. }
@@ -473,6 +620,24 @@ impl TypedOperation {
                 if let Some(ver) = php_version {
                     validate_php_version(ver)?;
                 }
+                Ok(())
+            }
+            Self::WebsiteSuspend { domain, site_slug }
+            | Self::WebsiteUnsuspend { domain, site_slug } => {
+                validate_domain_name(domain)?;
+                validate_site_slug(site_slug)?;
+                Ok(())
+            }
+            Self::WebsiteAliasAdd {
+                site_slug,
+                alias_domain,
+            }
+            | Self::WebsiteAliasRemove {
+                site_slug,
+                alias_domain,
+            } => {
+                validate_site_slug(site_slug)?;
+                validate_domain_name(alias_domain)?;
                 Ok(())
             }
             Self::WebsiteIssueSsl { domain, email, .. } => {
@@ -557,6 +722,24 @@ impl TypedOperation {
                 Ok(())
             }
             Self::StorageInspect | Self::DockerStatus => Ok(()),
+            Self::SiteSetQuota { site_slug, disk_mb } => {
+                validate_site_slug(site_slug)?;
+                if *disk_mb == 0 {
+                    return Err(RegistryError::InvalidParameters(
+                        "disk_mb must be > 0".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::SiteToggleWaf { domain, .. } => validate_domain_name(domain),
+            Self::BackupOffsiteSync {
+                site_slug,
+                remote_name,
+            } => {
+                validate_site_slug(site_slug)?;
+                validate_slug(remote_name, "remote_name")
+            }
+            Self::SftpConfigureUser { site_slug, .. } => validate_site_slug(site_slug),
         }
     }
 }

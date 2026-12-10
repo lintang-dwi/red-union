@@ -31,9 +31,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Builds production `AppState` with OS command runner and fresh security guards.
+    /// Builds production `AppState` with OS command runner and persistent Master Ed25519 key.
     pub fn new(db: SqlitePool, manifests_dir: PathBuf, os_info: OsReleaseInfo) -> Self {
-        let (master_signing_key, _) = generate_keypair();
+        let key_path = std::env::var("RED_UNION_MASTER_KEY_PATH")
+            .unwrap_or_else(|_| "./data/master.key".to_string());
+        let master_signing_key = load_or_create_master_key(std::path::Path::new(&key_path));
         Self {
             db,
             job_bus: JobEventBus::default(),
@@ -77,6 +79,25 @@ pub fn build_router(state: AppState, cors_origin: &str) -> Router {
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+fn load_or_create_master_key(path: &std::path::Path) -> SigningKey {
+    if let Ok(bytes) = std::fs::read(path) {
+        if let Ok(arr) = <[u8; 32]>::try_from(bytes.as_slice()) {
+            return SigningKey::from_bytes(&arr);
+        }
+    }
+    let (sk, _) = generate_keypair();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, sk.to_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    sk
 }
 
 #[cfg(test)]

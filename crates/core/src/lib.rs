@@ -153,4 +153,45 @@ mod tests {
         assert!(JobState::Cancelled.is_terminal());
         assert!(!JobState::Running.is_terminal());
     }
+
+    #[test]
+    fn node_capabilities_validate_roles_and_runtimes() {
+        use crate::{NodeCapabilities, ServiceRole};
+        let caps = NodeCapabilities {
+            roles: vec![ServiceRole::Web, ServiceRole::Database],
+            php_versions: vec!["8.3".to_string()],
+            web_servers: vec!["nginx".to_string()],
+            databases: vec!["mariadb".to_string()],
+        };
+        assert!(caps.supports_role(ServiceRole::Web));
+        assert!(caps.supports_role(ServiceRole::Database));
+        assert!(!caps.supports_role(ServiceRole::Dns));
+    }
+}
+
+/// Service roles a hosting node can fulfill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceRole {
+    Web,
+    Database,
+    Dns,
+    Mail,
+    Backup,
+}
+
+/// Declared capabilities of a Master or Agent hosting node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeCapabilities {
+    pub roles: Vec<ServiceRole>,
+    pub php_versions: Vec<String>,
+    pub web_servers: Vec<String>,
+    pub databases: Vec<String>,
+}
+
+impl NodeCapabilities {
+    /// Returns `true` if the node advertises the given service role.
+    pub fn supports_role(&self, role: ServiceRole) -> bool {
+        self.roles.contains(&role)
+    }
 }
