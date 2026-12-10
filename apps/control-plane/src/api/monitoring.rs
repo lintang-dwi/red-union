@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::Json;
-use red_union_monitoring::{list_fleet_snapshots, NodeMetricSnapshot};
+use red_union_monitoring::{list_fleet_snapshots, record_master_snapshot, NodeMetricSnapshot};
 use serde::Serialize;
 
 use crate::api::error::ApiError;
@@ -17,6 +17,9 @@ pub struct MonitoringResponse {
 pub async fn get_monitoring(
     State(state): State<AppState>,
 ) -> Result<Json<MonitoringResponse>, ApiError> {
+    if let Err(err) = record_master_snapshot(&state.db).await {
+        tracing::warn!(error = %err, "failed to record master-local monitoring snapshot");
+    }
     let snapshots = list_fleet_snapshots(&state.db)
         .await
         .map_err(|e| ApiError::Internal(format!("monitoring query failed: {e}")))?;

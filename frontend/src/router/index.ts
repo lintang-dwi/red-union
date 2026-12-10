@@ -2,8 +2,6 @@ import { createRouter, createWebHistory } from "vue-router";
 import DashboardView from "@/modules/dashboard/DashboardView.vue";
 import ServersView from "@/modules/servers/ServersView.vue";
 import SoftwareCenterView from "@/modules/software-center/SoftwareCenterView.vue";
-import PhpRuntimesView from "@/modules/php/PhpRuntimesView.vue";
-import WebServersView from "@/modules/webservers/WebServersView.vue";
 import DatabasesView from "@/modules/databases/DatabasesView.vue";
 import WebsitesView from "@/modules/websites/WebsitesView.vue";
 import DnsView from "@/modules/dns/DnsView.vue";
@@ -18,8 +16,8 @@ export const router = createRouter({
     { path: "/", name: "dashboard", component: DashboardView },
     { path: "/servers", name: "servers", component: ServersView },
     { path: "/software-center", name: "software-center", component: SoftwareCenterView },
-    { path: "/php", name: "php", component: PhpRuntimesView },
-    { path: "/webservers", name: "webservers", component: WebServersView },
+    { path: "/php", redirect: "/software-center" },
+    { path: "/webservers", redirect: "/software-center" },
     { path: "/databases", name: "databases", component: DatabasesView },
     { path: "/websites", name: "websites", component: WebsitesView },
     { path: "/dns", name: "dns", component: DnsView },

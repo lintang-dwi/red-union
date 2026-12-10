@@ -1,10 +1,21 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
 const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
+const activeJobId = ref<string | null>(null);
+const activeJob = computed(() =>
+  activeJobId.value ? fleet.jobs.find((j) => j.id === activeJobId.value) ?? null : null,
+);
+const isLiveJobRunning = computed(
+  () =>
+    activeJob.value !== null &&
+    (activeJob.value.state === "queued" ||
+      activeJob.value.state === "dispatched" ||
+      activeJob.value.state === "running"),
+);
 
 const engines: Array<{ id: "nginx" | "apache"; name: string; testCmd: string }> = [
   { id: "nginx", name: "Nginx", testCmd: "nginx -t" },
@@ -28,6 +39,7 @@ async function runWebAction(
       operation,
       parameters,
     });
+    activeJobId.value = res.job.id;
     feedback.value = `Queued ${operation} (job ${res.job.id}) on ${target.hostname}.`;
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : "Failed to dispatch web server job.";
@@ -44,7 +56,13 @@ async function runWebAction(
       </p>
     </header>
 
-    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
+    <div v-if="feedback" class="ru-surface ru-feedback" role="status">
+      <span v-if="isLiveJobRunning" class="ru-spinner" aria-hidden="true" />
+      <span>
+        {{ feedback }}
+        <template v-if="activeJob"> — Status: <strong>{{ activeJob.state }}</strong></template>
+      </span>
+    </div>
     <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
 
     <div class="ru-table-wrap">

@@ -8,9 +8,9 @@ const fleet = useFleetStore();
   <section class="ru-page">
     <header class="ru-page__header">
       <div>
-        <h1 class="ru-page-title">Jobs</h1>
+        <h1 class="ru-page-title">Log</h1>
         <p class="ru-page-subtitle">
-          Auditable operational jobs executed on Master local_node or dispatched over RUAP to Agents.
+          Real-time operational logs executed on Master local_node or dispatched over RUAP to Agents.
         </p>
       </div>
       <span
@@ -58,6 +58,11 @@ const fleet = useFleetStore();
                         : ''
                 "
               >
+                <span
+                  v-if="job.state === 'running' || job.state === 'queued' || job.state === 'dispatched'"
+                  class="ru-spinner"
+                  aria-hidden="true"
+                />
                 {{ job.state }}
               </span>
             </td>
@@ -84,5 +89,21 @@ const fleet = useFleetStore();
   justify-content: space-between;
   gap: var(--space-4);
   flex-wrap: wrap;
+}
+
+.ru-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ru-spin 0.75s linear infinite;
+}
+
+@keyframes ru-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

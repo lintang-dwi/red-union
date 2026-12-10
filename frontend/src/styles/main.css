@@ -29,3 +29,20 @@ a {
   outline: 2px solid var(--color-brand-primary);
   outline-offset: 2px;
 }
+
+.ru-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ru-spin 0.75s linear infinite;
+  vertical-align: middle;
+}
+
+@keyframes ru-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

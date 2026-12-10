@@ -26,6 +26,8 @@ pub enum ServiceAction {
     Stop,
     Reload,
     Restart,
+    Enable,
+    Disable,
 }
 
 impl ServiceAction {
@@ -37,6 +39,8 @@ impl ServiceAction {
             Self::Stop => "stop",
             Self::Reload => "reload",
             Self::Restart => "restart",
+            Self::Enable => "enable",
+            Self::Disable => "disable",
         }
     }
 }
@@ -795,12 +799,12 @@ pub fn validate_slug(value: &str, field: &str) -> Result<(), RegistryError> {
     Ok(())
 }
 
-/// Validates supported PHP major.minor version format (e.g. `8.1`, `8.2`, `8.3`, `8.4`).
+/// Validates supported PHP major.minor version format (e.g. `7.4`, `8.0`, `8.1`, `8.2`, `8.3`, `8.4`).
 pub fn validate_php_version(version: &str) -> Result<(), RegistryError> {
-    let valid = matches!(version, "8.1" | "8.2" | "8.3" | "8.4");
+    let valid = matches!(version, "7.4" | "8.0" | "8.1" | "8.2" | "8.3" | "8.4");
     if !valid {
         return Err(RegistryError::InvalidParameters(format!(
-            "unsupported PHP version '{version}' (allowed: 8.1, 8.2, 8.3, 8.4)"
+            "unsupported PHP version '{version}' (allowed: 7.4, 8.0, 8.1, 8.2, 8.3, 8.4)"
         )));
     }
     Ok(())

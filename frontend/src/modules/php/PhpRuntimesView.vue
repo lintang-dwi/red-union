@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useFleetStore } from "@/stores/fleet";
 
 type ManageTab =
@@ -11,9 +12,25 @@ type ManageTab =
   | "session"
   | "logs";
 
+const route = useRoute();
 const fleet = useFleetStore();
-const phpVersions = ["8.1", "8.2", "8.3", "8.4"];
+const availablePhpVersions = ["7.4", "8.0", "8.1", "8.2", "8.3", "8.4"];
+const selectedInstallVersion = ref("8.3");
+const installedVersions = ref<string[]>([]);
 const managedVersion = ref<string | null>(null);
+
+async function loadInstalledPhp(): Promise<void> {
+  try {
+    const res = await fetch("/api/v1/software/installed");
+    if (!res.ok) return;
+    const data = (await res.json()) as { installed_php_versions?: string[] };
+    if (Array.isArray(data.installed_php_versions)) {
+      installedVersions.value = data.installed_php_versions;
+    }
+  } catch {
+    // Ignore transient network errors.
+  }
+}
 const activeTab = ref<ManageTab>("service");
 const extSearch = ref("");
 const extensionName = ref("");
@@ -33,11 +50,24 @@ const dateTimezone = ref("UTC");
 const newDisabledFn = ref("");
 const disabledFunctions = ref<string[]>([
   "exec",
-  "shell_exec",
   "system",
-  "passthru",
-  "proc_open",
+  "putenv",
+  "chroot",
+  "chgrp",
+  "chown",
+  "shell_exec",
   "popen",
+  "proc_open",
+  "pcntl_exec",
+  "ini_alter",
+  "ini_restore",
+  "dl",
+  "openlog",
+  "syslog",
+  "readlink",
+  "symlink",
+  "popepassthru",
+  "passthru",
 ]);
 
 // FPM Optimization state
@@ -51,6 +81,14 @@ const maxSpareServers = ref(20);
 const sessionMode = ref<"files" | "redis" | "memcached">("files");
 const sessionHost = ref("127.0.0.1");
 const sessionPort = ref(6379);
+
+watch(sessionMode, (mode) => {
+  if (mode === "redis") {
+    sessionPort.value = 6379;
+  } else if (mode === "memcached") {
+    sessionPort.value = 11211;
+  }
+});
 
 const knownExtensions = [
   { name: "opcache", type: "cache", desc: "Speeds up PHP execution via bytecode caching" },
@@ -80,6 +118,12 @@ const tabs: Array<{ id: ManageTab; label: string }> = [
   { id: "session", label: "Session configuration" },
   { id: "logs", label: "Logs" },
 ];
+
+async function installSelectedPhp(): Promise<void> {
+  const version = selectedInstallVersion.value;
+  await dispatchPhp("php.install_version", { version });
+  void loadInstalledPhp();
+}
 
 function openManage(version: string): void {
   managedVersion.value = version;
@@ -152,23 +196,56 @@ function removeDisabledFn(fn: string): void {
   disabledFunctions.value = disabledFunctions.value.filter((f) => f !== fn);
 }
 
-onMounted(() => window.addEventListener("keydown", handleKeydown));
+onMounted(() => {
+  window.addEventListener("keydown", handleKeydown);
+  void loadInstalledPhp();
+  if (typeof route.query.manage === "string" && route.query.manage.length > 0) {
+    openManage(route.query.manage);
+  }
+});
 onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 </script>
 
 <template>
   <section class="ru-page">
-    <header>
-      <h1 class="ru-page-title">PHP Runtimes</h1>
-      <p class="ru-page-subtitle">
-        Side-by-side PHP versions with isolated php-fpm systemd services. Click Manage on any instance to configure it.
-      </p>
+    <header class="ru-page__header">
+      <div>
+        <h1 class="ru-page-title">PHP Runtimes</h1>
+        <p class="ru-page-subtitle">
+          Side-by-side PHP versions with isolated php-fpm systemd services. Click Manage on any installed instance to configure it.
+        </p>
+      </div>
+      <div class="ru-row-actions">
+        <select
+          v-model="selectedInstallVersion"
+          class="ru-select"
+          aria-label="Select PHP version to install"
+        >
+          <option v-for="ver in availablePhpVersions" :key="ver" :value="ver">
+            PHP {{ ver }}
+          </option>
+        </select>
+        <button
+          type="button"
+          class="ru-btn ru-btn--primary"
+          @click="installSelectedPhp"
+        >
+          Install PHP
+        </button>
+      </div>
     </header>
 
     <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
     <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
 
-    <div class="ru-table-wrap">
+    <div v-if="installedVersions.length === 0" class="ru-state-box">
+      <p class="ru-state-box__title">No PHP runtimes installed</p>
+      <p class="ru-state-box__desc">
+        Select a PHP version (7.4 – 8.4) above and click Install PHP to deploy an isolated php-fpm runtime.
+      </p>
+    </div>
+
+    <div v-else class="ru-table-wrap">
       <table class="ru-table">
         <thead>
           <tr>
@@ -180,20 +257,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
           </tr>
         </thead>
         <tbody>
-          <tr v-for="ver in phpVersions" :key="ver">
+          <tr v-for="ver in installedVersions" :key="ver">
             <td class="ru-mono"><strong>PHP {{ ver }}</strong></td>
             <td class="ru-mono">php{{ ver }}-fpm</td>
             <td class="ru-mono">/usr/bin/php{{ ver }}</td>
             <td class="ru-mono">/etc/php/{{ ver }}/fpm</td>
             <td>
               <div class="ru-row-actions">
-                <button
-                  type="button"
-                  class="ru-btn ru-btn--primary"
-                  @click="dispatchPhp('php.install_version', { version: ver })"
-                >
-                  Install
-                </button>
                 <button
                   type="button"
                   class="ru-btn ru-btn--secondary"
@@ -439,7 +509,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
             <form
               v-else-if="activeTab === 'session'"
               class="ru-tab-pane"
-              @submit.prevent="dispatchPhp('php.update_config', { version: managedVersion, memory_limit: memoryLimit, upload_max_filesize: uploadMaxFilesize, post_max_size: postMaxSize, max_execution_time: maxExecutionTime, display_errors: displayErrors, date_timezone: dateTimezone })"
+              @submit.prevent="dispatchPhp('php.update_config', { version: managedVersion, settings: { 'session.save_handler': sessionMode, 'session.save_path': sessionMode === 'files' ? '/var/lib/php/sessions' : `tcp://${sessionHost}:${sessionPort}` } })"
             >
               <div class="ru-kv-grid">
                 <label class="ru-kv-label">Storage mode</label>
@@ -506,6 +576,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 .ru-modal {
   width: 100%;
   max-width: 860px;
+  height: 540px;
   max-height: 88vh;
   border-top: 3px solid var(--color-brand-primary);
   display: flex;
@@ -523,7 +594,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
 .ru-modal__body {
   display: grid;
   grid-template-columns: 200px 1fr;
-  min-height: 360px;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 

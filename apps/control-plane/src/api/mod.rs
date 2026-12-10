@@ -1,6 +1,7 @@
 //! Versioned REST API routes (`/api/v1`).
 
 pub mod agent;
+pub mod applications;
 pub mod auth;
 pub mod dns;
 pub mod error;
@@ -45,6 +46,16 @@ pub fn v1_router() -> Router<AppState> {
         .route("/agent/jobs/{node_id}", get(agent::pull_agent_jobs))
         .route("/agent/jobs/{job_id}/report", post(agent::report_agent_job))
         .route("/manifests", get(manifests::list_manifests))
+        .route("/software/installed", get(manifests::get_installed_software))
+        .route("/applications", get(applications::list_applications))
+        .route("/applications/{id}/capabilities", get(applications::get_capabilities))
+        .route("/applications/{id}/status", get(applications::get_status))
+        .route("/applications/{id}/health", get(applications::get_health))
+        .route("/applications/{id}/logs", get(applications::get_logs))
+        .route("/applications/{id}/config", get(applications::get_config).put(applications::save_config))
+        .route("/applications/{id}/config/validate", post(applications::validate_config))
+        .route("/applications/{id}/config/history", get(applications::list_config_history))
+        .route("/applications/{id}/config/restore", post(applications::restore_config))
         .route("/monitoring", get(monitoring::get_monitoring))
         .route("/audit", get(manifests::list_audit_events))
         .route("/jobs", get(jobs::list_jobs).post(jobs::create_job))

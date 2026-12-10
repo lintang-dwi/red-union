@@ -8,4 +8,5 @@ rust-version.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 uuid.workspace = true

@@ -95,3 +95,149 @@ pub async fn list_fleet_snapshots(
 
     Ok(out)
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct LocalHostMetrics {
+    pub cpu_usage_pct: f64,
+    pub memory_used_mb: i64,
+    pub memory_total_mb: i64,
+    pub disk_used_gb: i64,
+    pub disk_total_gb: i64,
+}
+
+fn read_proc_stat_cpu() -> Option<(u64, u64)> {
+    let content = std::fs::read_to_string("/proc/stat").ok()?;
+    let line = content.lines().next()?;
+    let mut parts = line.split_whitespace();
+    if parts.next()? != "cpu" {
+        return None;
+    }
+    let vals: Vec<u64> = parts.filter_map(|s| s.parse::<u64>().ok()).collect();
+    if vals.len() < 4 {
+        return None;
+    }
+    let idle = vals[3].saturating_add(vals.get(4).copied().unwrap_or(0));
+    let total: u64 = vals.iter().sum();
+    Some((idle, total))
+}
+
+fn read_proc_meminfo() -> (i64, i64) {
+    let Ok(content) = std::fs::read_to_string("/proc/meminfo") else {
+        return (0, 0);
+    };
+    let mut total_kb: u64 = 0;
+    let mut avail_kb: u64 = 0;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+        }
+    }
+    let total_mb = (total_kb / 1024) as i64;
+    let used_mb = (total_kb.saturating_sub(avail_kb) / 1024) as i64;
+    (used_mb, total_mb)
+}
+
+async fn read_root_disk_gb() -> (i64, i64) {
+    let Ok(output) = tokio::process::Command::new("df")
+        .args(["-BG", "--output=size,used", "/"])
+        .output()
+        .await
+    else {
+        return (0, 0);
+    };
+    if !output.status.success() {
+        return (0, 0);
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some(line) = stdout.lines().nth(1) else {
+        return (0, 0);
+    };
+    let mut cols = line.split_whitespace();
+    let total_gb = cols
+        .next()
+        .and_then(|s| s.trim_end_matches('G').parse::<i64>().ok())
+        .unwrap_or(0);
+    let used_gb = cols
+        .next()
+        .and_then(|s| s.trim_end_matches('G').parse::<i64>().ok())
+        .unwrap_or(0);
+    (used_gb, total_gb)
+}
+
+/// Collects CPU, memory, and root disk metrics from the local Linux host.
+pub async fn collect_local_metrics() -> LocalHostMetrics {
+    let cpu_first = read_proc_stat_cpu();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let cpu_second = read_proc_stat_cpu();
+
+    let cpu_usage_pct = match (cpu_first, cpu_second) {
+        (Some((idle1, total1)), Some((idle2, total2))) => {
+            let total_delta = total2.saturating_sub(total1);
+            let idle_delta = idle2.saturating_sub(idle1);
+            if total_delta > 0 {
+                let busy = total_delta.saturating_sub(idle_delta) as f64;
+                ((busy / total_delta as f64) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            }
+        }
+        _ => 0.0,
+    };
+
+    let (memory_used_mb, memory_total_mb) = read_proc_meminfo();
+    let (disk_used_gb, disk_total_gb) = read_root_disk_gb().await;
+
+    LocalHostMetrics {
+        cpu_usage_pct,
+        memory_used_mb,
+        memory_total_mb,
+        disk_used_gb,
+        disk_total_gb,
+    }
+}
+
+/// Collects local host metrics and upserts the snapshot for the `master` node.
+pub async fn record_master_snapshot(pool: &SqlitePool) -> Result<(), MonitoringError> {
+    let row = sqlx::query("SELECT id FROM nodes WHERE role = 'master' LIMIT 1")
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let node_id: String = row.try_get("id")?;
+    let metrics = collect_local_metrics().await;
+
+    sqlx::query(
+        "INSERT INTO node_snapshots (
+            node_id, cpu_usage_pct, memory_used_mb, memory_total_mb,
+            disk_used_gb, disk_total_gb, active_services_json, recorded_at
+         ) VALUES (?, ?, ?, ?, ?, ?, '[]', datetime('now'))
+         ON CONFLICT(node_id) DO UPDATE SET
+            cpu_usage_pct = excluded.cpu_usage_pct,
+            memory_used_mb = excluded.memory_used_mb,
+            memory_total_mb = excluded.memory_total_mb,
+            disk_used_gb = excluded.disk_used_gb,
+            disk_total_gb = excluded.disk_total_gb,
+            recorded_at = excluded.recorded_at",
+    )
+    .bind(node_id)
+    .bind(metrics.cpu_usage_pct)
+    .bind(metrics.memory_used_mb)
+    .bind(metrics.memory_total_mb)
+    .bind(metrics.disk_used_gb)
+    .bind(metrics.disk_total_gb)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}

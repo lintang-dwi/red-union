@@ -3,7 +3,6 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import {
   Activity,
-  Cpu,
   Database,
   Globe,
   HardDrive,
@@ -48,8 +47,6 @@ const navGroups: NavGroup[] = [
     heading: "Infrastructure",
     items: [
       { label: "Software Center", to: "/software-center", icon: Package },
-      { label: "PHP Runtimes", to: "/php", icon: Cpu },
-      { label: "Web Servers", to: "/webservers", icon: HardDrive },
       { label: "Databases", to: "/databases", icon: Database },
       { label: "Websites", to: "/websites", icon: Globe },
       { label: "DNS", to: "/dns", icon: Globe },
