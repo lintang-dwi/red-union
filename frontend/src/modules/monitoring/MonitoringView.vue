@@ -1,20 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
-
-interface NodeMetricSnapshot {
-  node_id: string;
-  hostname: string;
-  role: string;
-  status: string;
-  cpu_usage_pct: number;
-  memory_used_mb: number;
-  memory_total_mb: number;
-  disk_used_gb: number;
-  disk_total_gb: number;
-  recorded_at: string | null;
-  alerts: string[];
-}
+import type { NodeMetricSnapshot } from "@/types/api";
 
 const fleet = useFleetStore();
 const snapshots = ref<NodeMetricSnapshot[]>([]);
@@ -22,16 +10,22 @@ const fwPort = ref(443);
 const fwProtocol = ref<"tcp" | "udp">("tcp");
 const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
+let abortCtrl: AbortController | null = null;
 
 async function loadSnapshots(): Promise<void> {
+  if (!fleet.authToken) {
+    snapshots.value = [];
+    return;
+  }
+  abortCtrl?.abort();
+  abortCtrl = new AbortController();
+  errorMsg.value = null;
   try {
-    const res = await fetch("/api/v1/monitoring");
-    if (res.ok) {
-      const body = (await res.json()) as { snapshots: NodeMetricSnapshot[] };
-      snapshots.value = body.snapshots;
-    }
-  } catch {
-    // Handled by global fleet error banner if Control Plane is unreachable.
+    const body = await controlPlaneApi.getMonitoring(fleet.authToken, abortCtrl.signal);
+    snapshots.value = body.snapshots;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") return;
+    errorMsg.value = err instanceof Error ? err.message : "Failed to load metrics.";
   }
 }
 
@@ -60,6 +54,14 @@ async function dispatchInfra(
 
 onMounted(() => {
   void loadSnapshots();
+});
+
+watch(() => fleet.authToken, () => {
+  void loadSnapshots();
+});
+
+onBeforeUnmount(() => {
+  abortCtrl?.abort();
 });
 </script>
 

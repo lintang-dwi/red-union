@@ -221,9 +221,134 @@ pub fn read_php_fpm_logs(
     Ok(lines[start..].join("\n"))
 }
 
+/// Validated PHP-FPM pool configuration descriptor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpFpmPoolConfig {
+    pub pool_name: String,
+    pub php_version: String,
+    pub user: String,
+    pub group: String,
+    pub listen_socket: String,
+    pub pm_mode: String,
+    pub max_children: u16,
+    pub start_servers: u16,
+    pub min_spare_servers: u16,
+    pub max_spare_servers: u16,
+    pub max_requests: u32,
+}
+
+/// Validates a PHP-FPM pool configuration, rejecting `root` users and unsafe socket paths.
+pub fn validate_pool_config(cfg: &PhpFpmPoolConfig) -> Result<(), PhpError> {
+    validate_slug(&cfg.pool_name, "pool_name")?;
+    validate_php_version(&cfg.php_version)?;
+    validate_slug(&cfg.user, "user")?;
+    validate_slug(&cfg.group, "group")?;
+    if cfg.user == "root" || cfg.group == "root" {
+        return Err(PhpError::Validation(RegistryError::InvalidParameters(
+            "PHP-FPM pool must not run as root".into(),
+        )));
+    }
+    if cfg.listen_socket.contains("..")
+        || cfg.listen_socket.contains('\0')
+        || !cfg.listen_socket.starts_with("/run/php/")
+        || !cfg.listen_socket.ends_with(".sock")
+    {
+        return Err(PhpError::Validation(RegistryError::InvalidParameters(
+            "listen_socket must be a .sock path inside /run/php/".into(),
+        )));
+    }
+    if !matches!(cfg.pm_mode.as_str(), "dynamic" | "static" | "ondemand") {
+        return Err(PhpError::Validation(RegistryError::InvalidParameters(
+            "pm_mode must be dynamic, static, or ondemand".into(),
+        )));
+    }
+    if cfg.max_children == 0
+        || cfg.min_spare_servers > cfg.max_spare_servers
+        || cfg.max_spare_servers > cfg.max_children
+    {
+        return Err(PhpError::Validation(RegistryError::InvalidParameters(
+            "invalid PHP-FPM process manager bounds".into(),
+        )));
+    }
+    Ok(())
+}
+
+/// Renders a validated PHP-FPM pool configuration file.
+pub fn render_pool_conf(cfg: &PhpFpmPoolConfig) -> Result<String, PhpError> {
+    validate_pool_config(cfg)?;
+    Ok(format!(
+        "[{name}]\nuser = {user}\ngroup = {group}\nlisten = {sock}\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660\npm = {pm}\npm.max_children = {max_c}\npm.start_servers = {start_s}\npm.min_spare_servers = {min_s}\npm.max_spare_servers = {max_s}\npm.max_requests = {max_r}\n",
+        name = cfg.pool_name,
+        user = cfg.user,
+        group = cfg.group,
+        sock = cfg.listen_socket,
+        pm = cfg.pm_mode,
+        max_c = cfg.max_children,
+        start_s = cfg.start_servers,
+        min_s = cfg.min_spare_servers,
+        max_s = cfg.max_spare_servers,
+        max_r = cfg.max_requests,
+    ))
+}
+
+/// Writes a PHP-FPM pool config atomically with backup, validates via `php-fpm -t`,
+/// and reloads `php{version}-fpm` (rolling back on validation/reload failure).
+pub async fn write_pool_config(
+    runner: &dyn CommandRunner,
+    etc_root: &Path,
+    cfg: &PhpFpmPoolConfig,
+) -> Result<String, PhpError> {
+    let rendered = render_pool_conf(cfg)?;
+    let pool_dir = etc_root.join(&cfg.php_version).join("fpm").join("pool.d");
+    std::fs::create_dir_all(&pool_dir).map_err(SystemAdapterError::Io)?;
+    let pool_path = pool_dir.join(format!("{}.conf", cfg.pool_name));
+    let backup = write_with_backup(&pool_path, &[etc_root], rendered.as_bytes())?;
+
+    if let Err(err) = manage_php_fpm_service(runner, &cfg.php_version, ServiceAction::Reload).await
+    {
+        if let Some(bak) = backup {
+            let _ = restore_backup(&pool_path, &bak);
+        } else {
+            let _ = std::fs::remove_file(&pool_path);
+        }
+        return Err(err);
+    }
+
+    Ok(format!(
+        "Pool '{}' written, validated, and activated for PHP {}",
+        cfg.pool_name, cfg.php_version
+    ))
+}
+
+/// Removes a managed PHP-FPM pool config and reloads `php{version}-fpm`.
+pub async fn delete_pool_config(
+    runner: &dyn CommandRunner,
+    etc_root: &Path,
+    version: &str,
+    pool_name: &str,
+) -> Result<String, PhpError> {
+    validate_php_version(version)?;
+    validate_slug(pool_name, "pool_name")?;
+    let pool_path = etc_root
+        .join(version)
+        .join("fpm")
+        .join("pool.d")
+        .join(format!("{pool_name}.conf"));
+    if !pool_path.exists() {
+        return Err(PhpError::Validation(RegistryError::InvalidParameters(
+            format!("pool '{pool_name}' does not exist for PHP {version}"),
+        )));
+    }
+    std::fs::remove_file(&pool_path).map_err(SystemAdapterError::Io)?;
+    manage_php_fpm_service(runner, version, ServiceAction::Reload).await?;
+    Ok(format!("Pool '{pool_name}' deleted for PHP {version}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::PhpRuntimeLayout;
+    use super::{
+        render_pool_conf, validate_pool_config, PhpError, PhpFpmPoolConfig, PhpRuntimeLayout,
+    };
 
     #[test]
     fn side_by_side_php_versions_have_distinct_services_configs_and_sockets() {
@@ -234,5 +359,38 @@ mod tests {
         assert_ne!(p82.config_dir, p83.config_dir);
         assert_ne!(p82.fpm_socket, p83.fpm_socket);
         assert_eq!(p83.fpm_service, "php8.3-fpm");
+    }
+
+    #[test]
+    fn pool_rejects_root_user_and_socket_traversal() {
+        let mut cfg = PhpFpmPoolConfig {
+            pool_name: "site_alpha".into(),
+            php_version: "8.3".into(),
+            user: "root".into(),
+            group: "www-data".into(),
+            listen_socket: "/run/php/site_alpha.sock".into(),
+            pm_mode: "dynamic".into(),
+            max_children: 10,
+            start_servers: 2,
+            min_spare_servers: 1,
+            max_spare_servers: 4,
+            max_requests: 500,
+        };
+        assert!(matches!(
+            validate_pool_config(&cfg),
+            Err(PhpError::Validation(_))
+        ));
+
+        cfg.user = "site_alpha".into();
+        cfg.listen_socket = "/run/php/../etc/passwd.sock".into();
+        assert!(matches!(
+            validate_pool_config(&cfg),
+            Err(PhpError::Validation(_))
+        ));
+
+        cfg.listen_socket = "/run/php/site_alpha.sock".into();
+        let rendered = render_pool_conf(&cfg).expect("valid pool");
+        assert!(rendered.contains("[site_alpha]"));
+        assert!(rendered.contains("user = site_alpha"));
     }
 }

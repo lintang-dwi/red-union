@@ -170,3 +170,135 @@ export interface ApiErrorBody {
     message?: string;
   };
 }
+
+export interface SetupStatusResponse {
+  needs_setup: boolean;
+}
+
+export interface InstalledSoftwareResponse {
+  node_id: string;
+  hostname: string;
+  node_role: NodeRole;
+  execution_target: "master_local" | "remote_agent";
+  host_discovery_supported: boolean;
+  installed_manifests: string[];
+  system_installed_manifests: string[];
+  installed_php_versions: string[];
+}
+
+export interface NodeMetricSnapshot {
+  node_id: string;
+  hostname: string;
+  role: string;
+  status: string;
+  cpu_usage_pct: number;
+  memory_used_mb: number;
+  memory_total_mb: number;
+  disk_used_gb: number;
+  disk_total_gb: number;
+  recorded_at: string | null;
+  alerts: string[];
+}
+
+export interface MonitoringResponse {
+  snapshots: NodeMetricSnapshot[];
+}
+
+export interface ApplicationCapabilities {
+  service_control: boolean;
+  reload: boolean;
+  startup_control: boolean;
+  version_switch: boolean;
+  configuration: boolean;
+  config_validation: boolean;
+  config_rollback: boolean;
+  error_logs: boolean;
+  access_logs: boolean;
+  optimization: boolean;
+  health_check: boolean;
+  alarm: boolean;
+  watchdog: boolean;
+  port_management: boolean;
+  user_management: boolean;
+  persistence: boolean;
+  public_access: boolean;
+}
+
+export interface ApplicationStatusResponse {
+  id: string;
+  node_id: string;
+  hostname: string;
+  node_role: NodeRole;
+  execution_target: "master_local" | "remote_agent";
+  data_source: string;
+  service_name: string | null;
+  state: string;
+  health: string;
+  version: string | null;
+  config_available: boolean;
+  error_log_available: boolean;
+  access_log_available: boolean;
+  discovered_at: string;
+  pid: number | null;
+  startup_enabled: boolean | null;
+  active_since: string | null;
+}
+
+export interface ApplicationConfigResponse {
+  id: string;
+  node_id: string;
+  hostname: string;
+  path: string;
+  content: string;
+}
+
+export interface ApplicationLogsResponse {
+  id: string;
+  node_id: string;
+  hostname: string;
+  path: string;
+  lines: string[];
+}
+
+export interface ConfigValidationResponse {
+  id: string;
+  node_id: string;
+  execution_target: "master_local" | "remote_agent";
+  job_id: string | null;
+  valid: boolean;
+  output: string;
+}
+
+export interface ConfigHistoryResponse {
+  id: string;
+  node_id: string;
+  backups: string[];
+}
+
+export interface NodeCapabilitiesPayload {
+  roles: string[];
+  php_versions: string[];
+  web_servers: string[];
+  databases: string[];
+}
+
+export interface RedisInfoResponse {
+  node_id: string;
+  hostname: string;
+  available: boolean;
+  redis_version: string | null;
+  uptime_in_seconds: number | null;
+  role: string | null;
+  tcp_port: number | null;
+  connected_clients: number | null;
+  blocked_clients: number | null;
+  used_memory_human: string | null;
+  used_memory_peak_human: string | null;
+  mem_fragmentation_ratio: number | null;
+  rdb_last_bgsave_status: string | null;
+  rdb_changes_since_last_save: number | null;
+  aof_enabled: boolean | null;
+  aof_last_write_status: string | null;
+  evicted_keys: number | null;
+  message: string | null;
+}

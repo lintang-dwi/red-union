@@ -1,22 +1,30 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { Activity, Database, Globe, Server } from "lucide-vue-next";
+import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
-
-interface NodeMetricSnapshot {
-  node_id: string;
-  hostname: string;
-  cpu_usage_pct: number;
-  memory_used_mb: number;
-  memory_total_mb: number;
-  disk_used_gb: number;
-  disk_total_gb: number;
-}
+import type { NodeMetricSnapshot } from "@/types/api";
 
 const fleet = useFleetStore();
 const selectedRange = ref<"1h" | "6h" | "24h" | "7d">("1h");
 const masterSnapshot = ref<NodeMetricSnapshot | null>(null);
+let metricsAbort: AbortController | null = null;
+
+async function fetchMasterMetrics(): Promise<void> {
+  if (!fleet.authToken) {
+    masterSnapshot.value = null;
+    return;
+  }
+  metricsAbort?.abort();
+  metricsAbort = new AbortController();
+  try {
+    const body = await controlPlaneApi.getMonitoring(fleet.authToken, metricsAbort.signal);
+    masterSnapshot.value = body.snapshots[0] ?? null;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") return;
+  }
+}
 
 const cpuPct = computed(() => Math.round(masterSnapshot.value?.cpu_usage_pct ?? 0));
 const memPct = computed(() => {
@@ -30,16 +38,16 @@ const diskPct = computed(() => {
   return Math.round((s.disk_used_gb / s.disk_total_gb) * 100);
 });
 
-onMounted(async () => {
-  try {
-    const res = await fetch("/api/v1/monitoring");
-    if (res.ok) {
-      const body = (await res.json()) as { snapshots: NodeMetricSnapshot[] };
-      masterSnapshot.value = body.snapshots[0] ?? null;
-    }
-  } catch {
-    // Handled by global store error banner.
-  }
+onMounted(() => {
+  void fetchMasterMetrics();
+});
+
+watch(() => fleet.authToken, () => {
+  void fetchMasterMetrics();
+});
+
+onBeforeUnmount(() => {
+  metricsAbort?.abort();
 });
 </script>
 

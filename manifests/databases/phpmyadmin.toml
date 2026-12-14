@@ -1,0 +1,20 @@
+[package]
+id = "phpmyadmin"
+name = "phpMyAdmin"
+category = "database"
+version = "5.2"
+
+[source]
+type = "apt"
+trust_tier = "official"
+publisher = "Ubuntu Official Archive"
+repository_profile = "ubuntu-universe"
+repository_url = "https://packages.ubuntu.com/"
+keyring_path = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+supported_ubuntu = ["22.04", "24.04"]
+
+[install]
+packages = ["phpmyadmin", "php-mbstring", "php-zip", "php-gd", "php-curl"]
+
+[service]
+name = "nginx"

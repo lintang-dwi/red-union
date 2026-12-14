@@ -258,16 +258,45 @@ pub async fn pull_agent_jobs(
         let job_id_str: String = row.try_get("id")?;
         let job_id = Uuid::parse_str(&job_id_str)
             .map_err(|_| ApiError::Internal("corrupt job id".into()))?;
+        let operation: String = row.try_get("operation")?;
         let params_str: String = row.try_get("parameters_json")?;
-        let parameters: serde_json::Value =
+        let mut parameters: serde_json::Value =
             serde_json::from_str(&params_str).unwrap_or(serde_json::Value::Null);
         let timeout_secs: i64 = row.try_get("timeout_secs")?;
+
+        if matches!(
+            operation.as_str(),
+            "database.user_create" | "database.user_set_password"
+        ) {
+            let claimed = state
+                .ephemeral_job_params
+                .write()
+                .await
+                .remove(&(job_id, node_id));
+            match claimed {
+                Some((ephemeral_params, exp)) if exp >= Utc::now() => {
+                    parameters = ephemeral_params;
+                }
+                _ => {
+                    let _ = transition_job_state(
+                        &state.db,
+                        &state.job_bus,
+                        job_id,
+                        JobState::Failed,
+                        None,
+                        Some("ephemeral credential expired or unavailable; please resubmit"),
+                    )
+                    .await;
+                    continue;
+                }
+            }
+        }
 
         let dispatched = DispatchedJob {
             job_id,
             idempotency_key: row.try_get("idempotency_key")?,
             target_node_id: node_id,
-            operation: row.try_get("operation")?,
+            operation,
             parameters,
             actor: row.try_get("actor")?,
             timeout_secs: timeout_secs.max(5) as u64,

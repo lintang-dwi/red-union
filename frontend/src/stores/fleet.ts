@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
-import { controlPlaneApi } from "@/services/apiClient";
+import { controlPlaneApi, setUnauthorizedHandler } from "@/services/apiClient";
 import type {
   AuditEvent,
   CreateJobRequest,
@@ -66,28 +66,41 @@ export const useFleetStore = defineStore("fleet", () => {
     error.value = null;
 
     try {
-      const [healthRes, nodesRes, jobsRes, manifestsRes, websitesRes, setupRes] = await Promise.all([
+      const [healthRes, setupRes] = await Promise.all([
         controlPlaneApi.getHealth(),
-        controlPlaneApi.listNodes(),
-        controlPlaneApi.listJobs(50),
-        controlPlaneApi.listManifests(),
-        controlPlaneApi.listWebsites(),
-        fetch("/api/v1/setup/status").then((r) => (r.ok ? r.json() : { needs_setup: false })),
+        controlPlaneApi.getSetupStatus(),
       ]);
       health.value = healthRes;
+      needsSetup.value = Boolean(setupRes.needs_setup);
+
+      if (!authToken.value) {
+        currentUser.value = null;
+        nodes.value = [];
+        jobs.value = [];
+        manifests.value = [];
+        websites.value = [];
+        auditEvents.value = [];
+        return;
+      }
+
+      const token = authToken.value;
+      try {
+        currentUser.value = await controlPlaneApi.me(token);
+      } catch {
+        logout();
+        return;
+      }
+
+      const [nodesRes, jobsRes, manifestsRes, websitesRes] = await Promise.all([
+        controlPlaneApi.listNodes(token),
+        controlPlaneApi.listJobs(token, 50),
+        controlPlaneApi.listManifests(token),
+        controlPlaneApi.listWebsites(token),
+      ]);
       nodes.value = nodesRes.nodes;
       jobs.value = jobsRes.jobs;
       manifests.value = manifestsRes.manifests;
       websites.value = websitesRes.websites;
-      needsSetup.value = Boolean((setupRes as { needs_setup?: boolean }).needs_setup);
-
-      if (authToken.value) {
-        try {
-          currentUser.value = await controlPlaneApi.me(authToken.value);
-        } catch {
-          logout();
-        }
-      }
     } catch (err) {
       error.value =
         err instanceof Error
@@ -98,19 +111,40 @@ export const useFleetStore = defineStore("fleet", () => {
     }
   }
 
+  async function completeSession(token: string, user: Principal): Promise<void> {
+    authToken.value = token;
+    currentUser.value = user;
+    needsSetup.value = false;
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    await refreshAll();
+    connectJobStream();
+  }
+
   async function login(username: string, password: string): Promise<void> {
     const res = await controlPlaneApi.login(username, password);
-    authToken.value = res.token;
-    currentUser.value = res.user;
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+    await completeSession(res.token, res.user);
+  }
+
+  async function initializeSetup(username: string, password: string): Promise<void> {
+    const res = await controlPlaneApi.initializeSetup(username, password);
+    await completeSession(res.token, res.user);
   }
 
   function logout(): void {
     authToken.value = null;
     currentUser.value = null;
+    nodes.value = [];
+    jobs.value = [];
+    manifests.value = [];
+    websites.value = [];
     auditEvents.value = [];
+    disconnectJobStream();
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
   }
+
+  setUnauthorizedHandler(() => {
+    logout();
+  });
 
   async function dispatchJob(req: CreateJobRequest): Promise<CreateJobResponse> {
     if (!authToken.value) {
@@ -183,6 +217,7 @@ export const useFleetStore = defineStore("fleet", () => {
     currentUser,
     refreshAll,
     login,
+    initializeSetup,
     logout,
     dispatchJob,
     loadAuditEvents,

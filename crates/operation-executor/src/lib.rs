@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// Maximum captured stdout/stderr bytes per command invocation (256 KiB).
@@ -46,6 +47,7 @@ pub enum AllowedBinary {
     Setquota,
     Rclone,
     Usermod,
+    RedisCli,
 }
 
 impl AllowedBinary {
@@ -79,6 +81,7 @@ impl AllowedBinary {
             Self::Setquota => "/usr/sbin/setquota",
             Self::Rclone => "/usr/bin/rclone",
             Self::Usermod => "/usr/sbin/usermod",
+            Self::RedisCli => "/usr/bin/redis-cli",
         }
     }
 }
@@ -119,6 +122,16 @@ pub trait CommandRunner: Send + Sync {
         &'a self,
         spec: &'a CommandSpec,
     ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, ExecutorError>> + Send + 'a>>;
+
+    /// Executes `spec` while piping `stdin_data` to standard input so secrets
+    /// never appear in process command-line arguments.
+    fn run_with_stdin<'a>(
+        &'a self,
+        spec: &'a CommandSpec,
+        _stdin_data: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, ExecutorError>> + Send + 'a>> {
+        self.run(spec)
+    }
 }
 
 /// Production runner invoking native Linux binaries directly via `tokio::process::Command`.
@@ -130,12 +143,23 @@ impl CommandRunner for OsCommandRunner {
         &'a self,
         spec: &'a CommandSpec,
     ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, ExecutorError>> + Send + 'a>> {
-        Box::pin(async move { execute_os_command(spec).await })
+        Box::pin(async move { execute_os_command(spec, None).await })
+    }
+
+    fn run_with_stdin<'a>(
+        &'a self,
+        spec: &'a CommandSpec,
+        stdin_data: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, ExecutorError>> + Send + 'a>> {
+        Box::pin(async move { execute_os_command(spec, Some(stdin_data)).await })
     }
 }
 
 /// Validates arguments and runs `spec` directly without invoking any shell.
-pub async fn execute_os_command(spec: &CommandSpec) -> Result<CommandOutput, ExecutorError> {
+pub async fn execute_os_command(
+    spec: &CommandSpec,
+    stdin_data: Option<&str>,
+) -> Result<CommandOutput, ExecutorError> {
     validate_args(&spec.args)?;
 
     let bin = spec.binary.binary_name();
@@ -148,7 +172,11 @@ pub async fn execute_os_command(spec: &CommandSpec) -> Result<CommandOutput, Exe
     let mut cmd = Command::new(bin);
     cmd.args(&spec.args)
         .env("DEBIAN_FRONTEND", "noninteractive")
-        .stdin(Stdio::null())
+        .stdin(if stdin_data.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -158,7 +186,13 @@ pub async fn execute_os_command(spec: &CommandSpec) -> Result<CommandOutput, Exe
         cmd.process_group(0);
     }
 
-    let child = cmd.spawn()?;
+    let mut child = cmd.spawn()?;
+    if let Some(data) = stdin_data {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(data.as_bytes()).await?;
+            stdin.shutdown().await?;
+        }
+    }
     let output = tokio::time::timeout(spec.timeout, child.wait_with_output())
         .await
         .map_err(|_| ExecutorError::Timeout(spec.timeout))??;
@@ -209,7 +243,11 @@ fn truncate_utf8(bytes: &[u8], limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_args, ExecutorError};
+    use super::{
+        redact_args, validate_args, AllowedBinary, CommandRunner, CommandSpec, ExecutorError,
+        OsCommandRunner,
+    };
+    use std::time::Duration;
 
     #[test]
     fn rejects_newline_and_nul_injection_in_args() {
@@ -222,5 +260,39 @@ mod tests {
             Err(ExecutorError::UnsafeArgument(_))
         ));
         assert!(validate_args(&["-t".into()]).is_ok());
+    }
+
+    #[test]
+    fn redact_args_masks_sensitive_tokens() {
+        let redacted = redact_args(&[
+            "--user".into(),
+            "root".into(),
+            "--password=secret".into(),
+            "Authorization: Bearer abc".into(),
+        ]);
+        assert_eq!(redacted, vec!["--user", "root", "<redacted>", "<redacted>"]);
+    }
+
+    #[tokio::test]
+    async fn run_with_stdin_error_never_leaks_stdin_payload() {
+        let runner = OsCommandRunner;
+        let sentinel = "ULTRA_SECRET_DB_PASS_98765";
+        let spec = CommandSpec {
+            binary: AllowedBinary::Mysql,
+            args: vec!["--invalid-flag-for-test".into()],
+            timeout: Duration::from_secs(2),
+        };
+        let res = runner.run_with_stdin(&spec, sentinel).await;
+        if let Err(err) = res {
+            assert!(
+                !err.to_string().contains(sentinel),
+                "ExecutorError leaked stdin secret: {err}"
+            );
+        } else if let Ok(out) = res {
+            assert!(
+                !out.stderr.contains(sentinel) && !out.stdout.contains(sentinel),
+                "CommandOutput leaked stdin secret"
+            );
+        }
     }
 }

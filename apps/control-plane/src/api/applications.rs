@@ -1,11 +1,23 @@
-//! Unified Application Management (UAM) API endpoints.
+//! Unified Application Management (UAM) API endpoints with RBAC, node scoping,
+//! typed operations, job tracking, and audit logging.
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use red_union_audit::{record_event, sanitize_json};
+use red_union_auth::Permission;
+use red_union_core::{JobState, NodeRole};
+use red_union_job_engine::{
+    enqueue_idempotent_job, execute_typed_operation, transition_job_state, EnqueueJobInput,
+};
+use red_union_operation_registry::{ManagedAppId, TypedOperation};
 use red_union_package_manager::load_manifests_from_dir;
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use uuid::Uuid;
 
+use crate::api::auth::AuthUser;
 use crate::api::error::ApiError;
+use crate::api::nodes::{resolve_target_node, NodeTarget};
 use crate::app::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,15 +52,29 @@ pub struct ApplicationSummary {
 
 #[derive(Debug, Serialize)]
 pub struct ApplicationsListResponse {
+    pub node_id: Uuid,
+    pub hostname: String,
+    pub node_role: &'static str,
+    pub execution_target: &'static str,
     pub applications: Vec<ApplicationSummary>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ApplicationStatusResponse {
     pub id: String,
+    pub node_id: Uuid,
+    pub hostname: String,
+    pub node_role: &'static str,
+    pub execution_target: &'static str,
+    pub data_source: &'static str,
     pub service_name: Option<String>,
     pub state: String,
     pub health: String,
+    pub version: Option<String>,
+    pub config_available: bool,
+    pub error_log_available: bool,
+    pub access_log_available: bool,
+    pub discovered_at: String,
     pub pid: Option<u32>,
     pub startup_enabled: Option<bool>,
     pub active_since: Option<String>,
@@ -57,6 +83,8 @@ pub struct ApplicationStatusResponse {
 #[derive(Debug, Serialize)]
 pub struct ApplicationLogsResponse {
     pub id: String,
+    pub node_id: Uuid,
+    pub hostname: String,
     pub path: String,
     pub lines: Vec<String>,
 }
@@ -64,18 +92,29 @@ pub struct ApplicationLogsResponse {
 #[derive(Debug, Serialize)]
 pub struct ApplicationConfigResponse {
     pub id: String,
+    pub node_id: Uuid,
+    pub hostname: String,
     pub path: String,
     pub content: String,
 }
 
 #[derive(Debug, Deserialize)]
+pub struct NodeQuery {
+    pub node_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SaveConfigRequest {
+    pub node_id: Option<Uuid>,
     pub content: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ConfigValidationResponse {
     pub id: String,
+    pub node_id: Uuid,
+    pub execution_target: &'static str,
+    pub job_id: Option<Uuid>,
     pub valid: bool,
     pub output: String,
 }
@@ -83,16 +122,19 @@ pub struct ConfigValidationResponse {
 #[derive(Debug, Serialize)]
 pub struct ConfigHistoryResponse {
     pub id: String,
+    pub node_id: Uuid,
     pub backups: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct RestoreConfigRequest {
+    pub node_id: Option<Uuid>,
     pub backup_name: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct LogsQuery {
+    pub node_id: Option<Uuid>,
     #[serde(rename = "type")]
     pub log_type: Option<String>,
     pub q: Option<String>,
@@ -101,6 +143,9 @@ pub struct LogsQuery {
 #[derive(Debug, Serialize)]
 pub struct ApplicationHealthResponse {
     pub id: String,
+    pub node_id: Uuid,
+    pub hostname: String,
+    pub execution_target: &'static str,
     pub overall: String,
     pub systemd_active: bool,
     pub process_running: bool,
@@ -108,7 +153,7 @@ pub struct ApplicationHealthResponse {
     pub listening_ports: Vec<u16>,
 }
 
-/// Returns the capability definition for a given application ID.
+/// Returns honest capability flags matching implemented Red Union operations.
 #[must_use]
 pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
     match app_id {
@@ -119,14 +164,14 @@ pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
             version_switch: false,
             configuration: true,
             config_validation: true,
-            config_rollback: false,
+            config_rollback: true,
             error_logs: true,
             access_logs: true,
-            optimization: true,
+            optimization: false,
             health_check: true,
-            alarm: true,
-            watchdog: true,
-            port_management: true,
+            alarm: false,
+            watchdog: false,
+            port_management: false,
             user_management: false,
             persistence: false,
             public_access: false,
@@ -135,16 +180,16 @@ pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
             service_control: true,
             reload: true,
             startup_control: true,
-            version_switch: true,
+            version_switch: false,
             configuration: true,
             config_validation: true,
-            config_rollback: false,
+            config_rollback: true,
             error_logs: true,
             access_logs: false,
             optimization: true,
             health_check: true,
-            alarm: true,
-            watchdog: true,
+            alarm: false,
+            watchdog: false,
             port_management: false,
             user_management: false,
             persistence: false,
@@ -157,33 +202,33 @@ pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
             version_switch: false,
             configuration: true,
             config_validation: false,
-            config_rollback: false,
+            config_rollback: true,
             error_logs: true,
             access_logs: false,
-            optimization: true,
+            optimization: false,
             health_check: true,
-            alarm: true,
-            watchdog: true,
-            port_management: true,
+            alarm: false,
+            watchdog: false,
+            port_management: false,
             user_management: true,
             persistence: false,
             public_access: false,
         },
         "postgresql" => ApplicationCapabilities {
-            service_control: true,
-            reload: true,
-            startup_control: true,
+            service_control: false,
+            reload: false,
+            startup_control: false,
             version_switch: false,
             configuration: true,
             config_validation: false,
-            config_rollback: false,
-            error_logs: true,
+            config_rollback: true,
+            error_logs: false,
             access_logs: false,
             optimization: false,
             health_check: true,
-            alarm: true,
-            watchdog: true,
-            port_management: true,
+            alarm: false,
+            watchdog: false,
+            port_management: false,
             user_management: false,
             persistence: false,
             public_access: false,
@@ -194,34 +239,34 @@ pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
             startup_control: true,
             version_switch: false,
             configuration: true,
-            config_validation: false,
-            config_rollback: false,
+            config_validation: true,
+            config_rollback: true,
             error_logs: true,
             access_logs: false,
-            optimization: true,
+            optimization: false,
             health_check: true,
-            alarm: true,
-            watchdog: true,
-            port_management: true,
+            alarm: false,
+            watchdog: false,
+            port_management: false,
             user_management: false,
             persistence: true,
             public_access: false,
         },
         "memcached" => ApplicationCapabilities {
-            service_control: true,
+            service_control: false,
             reload: false,
-            startup_control: true,
+            startup_control: false,
             version_switch: false,
             configuration: true,
             config_validation: false,
-            config_rollback: false,
+            config_rollback: true,
             error_logs: false,
             access_logs: false,
             optimization: false,
             health_check: true,
-            alarm: true,
-            watchdog: true,
-            port_management: true,
+            alarm: false,
+            watchdog: false,
+            port_management: false,
             user_management: false,
             persistence: false,
             public_access: false,
@@ -237,7 +282,7 @@ pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
             error_logs: false,
             access_logs: false,
             optimization: false,
-            health_check: true,
+            health_check: false,
             alarm: false,
             watchdog: false,
             port_management: false,
@@ -248,52 +293,55 @@ pub fn capabilities_for(app_id: &str) -> ApplicationCapabilities {
     }
 }
 
-fn systemd_unit_for(app_id: &str) -> Option<&'static str> {
+fn systemd_unit_for(app_id: ManagedAppId) -> &'static str {
     match app_id {
-        "nginx" => Some("nginx.service"),
-        "apache2" => Some("apache2.service"),
-        "php-8.2" => Some("php8.2-fpm.service"),
-        "php-8.3" => Some("php8.3-fpm.service"),
-        "mysql-server" => Some("mysql.service"),
-        "mariadb-server" => Some("mariadb.service"),
-        "postgresql" => Some("postgresql.service"),
-        "redis-server" => Some("redis-server.service"),
-        "memcached" => Some("memcached.service"),
+        ManagedAppId::Nginx => "nginx.service",
+        ManagedAppId::Apache2 => "apache2.service",
+        ManagedAppId::Php81 => "php8.1-fpm.service",
+        ManagedAppId::Php82 => "php8.2-fpm.service",
+        ManagedAppId::Php83 => "php8.3-fpm.service",
+        ManagedAppId::Php84 => "php8.4-fpm.service",
+        ManagedAppId::MysqlServer => "mysql.service",
+        ManagedAppId::MariadbServer => "mariadb.service",
+        ManagedAppId::Postgresql => "postgresql.service",
+        ManagedAppId::RedisServer => "redis-server.service",
+        ManagedAppId::Memcached => "memcached.service",
+        ManagedAppId::PhpMyAdmin => "nginx.service",
+    }
+}
+
+fn allowlisted_log_path(app_id: ManagedAppId) -> Option<&'static str> {
+    match app_id {
+        ManagedAppId::Nginx => Some("/var/log/nginx/error.log"),
+        ManagedAppId::Apache2 => Some("/var/log/apache2/error.log"),
+        ManagedAppId::Php81 => Some("/var/log/php8.1-fpm.log"),
+        ManagedAppId::Php82 => Some("/var/log/php8.2-fpm.log"),
+        ManagedAppId::Php83 => Some("/var/log/php8.3-fpm.log"),
+        ManagedAppId::Php84 => Some("/var/log/php8.4-fpm.log"),
+        ManagedAppId::MysqlServer | ManagedAppId::MariadbServer => Some("/var/log/mysql/error.log"),
+        ManagedAppId::RedisServer => Some("/var/log/redis/redis-server.log"),
         _ => None,
     }
 }
 
-fn allowlisted_log_path(app_id: &str) -> Option<&'static str> {
-    match app_id {
-        "nginx" => Some("/var/log/nginx/error.log"),
-        "apache2" => Some("/var/log/apache2/error.log"),
-        "php-8.2" => Some("/var/log/php8.2-fpm.log"),
-        "php-8.3" => Some("/var/log/php8.3-fpm.log"),
-        "mysql-server" | "mariadb-server" => Some("/var/log/mysql/error.log"),
-        "redis-server" => Some("/var/log/redis/redis-server.log"),
-        _ => None,
+fn ensure_node_online(target: &NodeTarget) -> Result<(), ApiError> {
+    if target.role == NodeRole::Agent && target.status == "offline" {
+        return Err(ApiError::NodeUnavailable(format!(
+            "Worker node '{}' is offline.",
+            target.hostname
+        )));
     }
-}
-
-fn allowlisted_config_path(app_id: &str) -> Option<&'static str> {
-    match app_id {
-        "nginx" => Some("/etc/nginx/nginx.conf"),
-        "apache2" => Some("/etc/apache2/apache2.conf"),
-        "php-8.2" => Some("/etc/php/8.2/fpm/php.ini"),
-        "php-8.3" => Some("/etc/php/8.3/fpm/php.ini"),
-        "mysql-server" => Some("/etc/mysql/mysql.conf.d/mysqld.cnf"),
-        "mariadb-server" => Some("/etc/mysql/mariadb.conf.d/50-server.cnf"),
-        "postgresql" => Some("/etc/postgresql/16/main/postgresql.conf"),
-        "redis-server" => Some("/etc/redis/redis.conf"),
-        "memcached" => Some("/etc/memcached.conf"),
-        _ => None,
-    }
+    Ok(())
 }
 
 /// `GET /api/v1/applications`
 pub async fn list_applications(
     State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<ApplicationsListResponse>, ApiError> {
+    principal.require(Permission::ReadApplications)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
     let manifests = load_manifests_from_dir(&state.manifests_dir)?;
     let applications = manifests
         .into_iter()
@@ -308,32 +356,111 @@ pub async fn list_applications(
             }
         })
         .collect();
-    Ok(Json(ApplicationsListResponse { applications }))
+    Ok(Json(ApplicationsListResponse {
+        node_id: target.id,
+        hostname: target.hostname.clone(),
+        node_role: target.role_str(),
+        execution_target: target.execution_target(),
+        applications,
+    }))
 }
 
 /// `GET /api/v1/applications/{id}/capabilities`
 pub async fn get_capabilities(
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ApplicationCapabilities>, ApiError> {
+    principal.require(Permission::ReadApplications)?;
     Ok(Json(capabilities_for(&id)))
+}
+
+async fn read_agent_snapshot_status(
+    state: &AppState,
+    target: &NodeTarget,
+    app_id: ManagedAppId,
+) -> Result<ApplicationStatusResponse, ApiError> {
+    let unit = systemd_unit_for(app_id);
+    let row = sqlx::query(
+        "SELECT active_services_json, recorded_at FROM node_snapshots WHERE node_id = ?1 LIMIT 1",
+    )
+    .bind(target.id.to_string())
+    .fetch_optional(&state.db)
+    .await?;
+
+    let (svc_state, recorded_at) = match row {
+        Some(r) => {
+            let json_str: String = r.try_get("active_services_json")?;
+            let services: Vec<String> = serde_json::from_str(&json_str).unwrap_or_default();
+            let ts: Option<String> = r.try_get("recorded_at").ok();
+            let is_stale = ts
+                .as_deref()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| {
+                    chrono::Utc::now() - dt.with_timezone(&chrono::Utc)
+                        > chrono::Duration::seconds(120)
+                })
+                .unwrap_or(true);
+            if is_stale {
+                ("stale".to_string(), ts)
+            } else {
+                let active = services.iter().any(|s| {
+                    s == unit
+                        || s == app_id.as_str()
+                        || s.trim_end_matches(".service") == unit.trim_end_matches(".service")
+                });
+                (if active { "running" } else { "stopped" }.to_string(), ts)
+            }
+        }
+        None => ("unknown".to_string(), None),
+    };
+
+    let health = match svc_state.as_str() {
+        "running" => "healthy",
+        "stopped" => "unhealthy",
+        _ => "unknown",
+    }
+    .to_string();
+
+    Ok(ApplicationStatusResponse {
+        id: app_id.as_str().to_string(),
+        node_id: target.id,
+        hostname: target.hostname.clone(),
+        node_role: target.role_str(),
+        execution_target: target.execution_target(),
+        data_source: "agent_snapshot",
+        service_name: Some(unit.to_string()),
+        state: svc_state,
+        health,
+        version: None,
+        config_available: false,
+        error_log_available: false,
+        access_log_available: false,
+        discovered_at: chrono::Utc::now().to_rfc3339(),
+        pid: None,
+        startup_enabled: None,
+        active_since: recorded_at,
+    })
 }
 
 /// `GET /api/v1/applications/{id}/status`
 pub async fn get_status(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<ApplicationStatusResponse>, ApiError> {
-    let Some(unit) = systemd_unit_for(&id) else {
-        return Ok(Json(ApplicationStatusResponse {
-            id,
-            service_name: None,
-            state: "unknown".to_string(),
-            health: "unknown".to_string(),
-            pid: None,
-            startup_enabled: None,
-            active_since: None,
-        }));
-    };
+    principal.require(Permission::ReadApplications)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
 
+    if target.role == NodeRole::Agent {
+        return Ok(Json(
+            read_agent_snapshot_status(&state, &target, app_id).await?,
+        ));
+    }
+
+    let unit = systemd_unit_for(app_id);
     let output = tokio::process::Command::new("systemctl")
         .args([
             "show",
@@ -341,40 +468,37 @@ pub async fn get_status(
             "--property=ActiveState,MainPID,UnitFileState,ActiveEnterTimestamp",
         ])
         .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("systemctl show failed: {e}")))?;
+        .await;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
     let mut active_state = "unknown".to_string();
     let mut pid: Option<u32> = None;
     let mut startup_enabled: Option<bool> = None;
     let mut active_since: Option<String> = None;
 
-    for line in stdout.lines() {
-        if let Some((k, v)) = line.split_once('=') {
-            match k {
-                "ActiveState" => {
-                    active_state = match v {
-                        "active" => "running".to_string(),
-                        "inactive" => "stopped".to_string(),
-                        "failed" => "failed".to_string(),
-                        _ => "unknown".to_string(),
-                    };
-                }
-                "MainPID" => {
-                    if let Ok(parsed) = v.parse::<u32>() {
-                        if parsed > 0 {
-                            pid = Some(parsed);
+    if let Ok(output) = output {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                match k {
+                    "ActiveState" => {
+                        active_state = match v {
+                            "active" => "running".to_string(),
+                            "inactive" => "stopped".to_string(),
+                            "failed" => "failed".to_string(),
+                            _ => "unknown".to_string(),
+                        };
+                    }
+                    "MainPID" => {
+                        if let Ok(parsed) = v.parse::<u32>() {
+                            if parsed > 0 {
+                                pid = Some(parsed);
+                            }
                         }
                     }
+                    "UnitFileState" => startup_enabled = Some(v == "enabled"),
+                    "ActiveEnterTimestamp" if !v.is_empty() => active_since = Some(v.to_string()),
+                    _ => {}
                 }
-                "UnitFileState" => {
-                    startup_enabled = Some(v == "enabled");
-                }
-                "ActiveEnterTimestamp" if !v.is_empty() => {
-                    active_since = Some(v.to_string());
-                }
-                _ => {}
             }
         }
     }
@@ -385,11 +509,49 @@ pub async fn get_status(
         _ => "unknown".to_string(),
     };
 
+    let version = if app_id == ManagedAppId::Nginx {
+        tokio::process::Command::new("nginx")
+            .arg("-v")
+            .output()
+            .await
+            .ok()
+            .and_then(|o| {
+                let s = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s)
+                }
+            })
+    } else {
+        None
+    };
+
+    let config_available = std::path::Path::new(app_id.config_path()).exists();
+    let error_log_available = allowlisted_log_path(app_id)
+        .map(|p| std::path::Path::new(p).exists())
+        .unwrap_or(false);
+    let access_log_available = match app_id {
+        ManagedAppId::Nginx => std::path::Path::new("/var/log/nginx/access.log").exists(),
+        ManagedAppId::Apache2 => std::path::Path::new("/var/log/apache2/access.log").exists(),
+        _ => false,
+    };
+
     Ok(Json(ApplicationStatusResponse {
-        id,
+        id: app_id.as_str().to_string(),
+        node_id: target.id,
+        hostname: target.hostname.clone(),
+        node_role: target.role_str(),
+        execution_target: target.execution_target(),
+        data_source: "master_local_systemd",
         service_name: Some(unit.to_string()),
         state: active_state,
         health,
+        version,
+        config_available,
+        error_log_available,
+        access_log_available,
+        discovered_at: chrono::Utc::now().to_rfc3339(),
         pid,
         startup_enabled,
         active_since,
@@ -398,16 +560,28 @@ pub async fn get_status(
 
 /// `GET /api/v1/applications/{id}/logs`
 pub async fn get_logs(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
     Query(query): Query<LogsQuery>,
 ) -> Result<Json<ApplicationLogsResponse>, ApiError> {
+    principal.require(Permission::ManageApplicationConfig)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
+
+    if target.role == NodeRole::Agent {
+        return Err(ApiError::ApplicationUnavailable(format!(
+            "Live log streaming for remote Worker '{}' is not available via synchronous HTTP; Master logs will not be substituted.",
+            target.hostname
+        )));
+    }
+
     let log_type = query.log_type.as_deref().unwrap_or("error");
     let filter = query.q.as_deref().unwrap_or("").trim().to_lowercase();
 
     if log_type == "service" {
-        let Some(unit) = systemd_unit_for(&id) else {
-            return Err(ApiError::BadRequest(format!("no systemd unit for '{id}'")));
-        };
+        let unit = systemd_unit_for(app_id);
         let output = tokio::process::Command::new("journalctl")
             .args(["-u", unit, "-n", "100", "--no-pager"])
             .output()
@@ -419,29 +593,29 @@ pub async fn get_logs(
             .map(str::to_string)
             .collect();
         return Ok(Json(ApplicationLogsResponse {
-            id,
+            id: app_id.as_str().to_string(),
+            node_id: target.id,
+            hostname: target.hostname.clone(),
             path: format!("journalctl:{unit}"),
             lines,
         }));
     }
 
     let path = if log_type == "access" {
-        match id.as_str() {
-            "nginx" => "/var/log/nginx/access.log",
-            "apache2" => "/var/log/apache2/access.log",
+        match app_id {
+            ManagedAppId::Nginx => "/var/log/nginx/access.log",
+            ManagedAppId::Apache2 => "/var/log/apache2/access.log",
             _ => {
                 return Err(ApiError::BadRequest(format!(
-                    "no allowlisted access log for '{id}'"
+                    "no allowlisted access log for '{}'",
+                    app_id.as_str()
                 )));
             }
         }
     } else {
-        let Some(p) = allowlisted_log_path(&id) else {
-            return Err(ApiError::BadRequest(format!(
-                "no allowlisted log path for '{id}'"
-            )));
-        };
-        p
+        allowlisted_log_path(app_id).ok_or_else(|| {
+            ApiError::BadRequest(format!("no allowlisted log path for '{}'", app_id.as_str()))
+        })?
     };
 
     let output = tokio::process::Command::new("tail")
@@ -461,143 +635,401 @@ pub async fn get_logs(
     };
 
     Ok(Json(ApplicationLogsResponse {
-        id,
+        id: app_id.as_str().to_string(),
+        node_id: target.id,
+        hostname: target.hostname.clone(),
         path: path.to_string(),
         lines,
     }))
 }
 
-async fn run_config_validation(id: &str) -> Result<(bool, String), ApiError> {
-    let (bin, args): (&str, &[&str]) = match id {
-        "nginx" => ("nginx", &["-t"]),
-        "apache2" => ("apache2ctl", &["configtest"]),
-        _ => return Ok((true, "No validation command for this application".to_string())),
-    };
-    let output = tokio::process::Command::new(bin)
-        .args(args)
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("validation command '{bin}' failed: {e}")))?;
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok((output.status.success(), combined.trim().to_string()))
-}
-
 /// `GET /api/v1/applications/{id}/health`
 pub async fn get_health(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<ApplicationHealthResponse>, ApiError> {
-    let status = get_status(Path(id.clone())).await?.0;
+    principal.require(Permission::ReadApplications)?;
+    let status = get_status(
+        State(state),
+        AuthUser(principal),
+        Path(id.clone()),
+        Query(query),
+    )
+    .await?
+    .0;
+
     let systemd_active = status.state == "running";
     let process_running = status.pid.is_some();
-    let config_valid = if id == "nginx" || id == "apache2" {
-        run_config_validation(&id).await.ok().map(|(v, _)| v)
-    } else {
-        None
-    };
-
-    let overall = match (systemd_active, process_running, config_valid) {
-        (true, true, Some(false)) => "degraded",
-        (true, true, _) => "healthy",
-        (false, false, _) if status.state == "unknown" => "unknown",
+    let overall = match (systemd_active, status.state.as_str()) {
+        (true, _) => "healthy",
+        (_, "unknown") => "unknown",
         _ => "unhealthy",
     }
     .to_string();
 
     Ok(Json(ApplicationHealthResponse {
-        id,
+        id: status.id,
+        node_id: status.node_id,
+        hostname: status.hostname,
+        execution_target: status.execution_target,
         overall,
         systemd_active,
         process_running,
-        config_valid,
+        config_valid: None,
         listening_ports: Vec::new(),
     }))
 }
 
 /// `GET /api/v1/applications/{id}/config`
 pub async fn get_config(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<ApplicationConfigResponse>, ApiError> {
-    let Some(path) = allowlisted_config_path(&id) else {
-        return Err(ApiError::BadRequest(format!(
-            "no allowlisted config path for '{id}'"
-        )));
-    };
+    principal.require(Permission::ManageApplicationConfig)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
 
+    if target.role == NodeRole::Agent {
+        return Err(ApiError::ApplicationUnavailable(format!(
+            "Synchronous configuration read for remote Worker '{}' is not available; Master config will not be substituted.",
+            target.hostname
+        )));
+    }
+
+    let path = app_id.config_path();
     let content = tokio::fs::read_to_string(path)
         .await
         .unwrap_or_else(|_| String::new());
 
     Ok(Json(ApplicationConfigResponse {
-        id,
+        id: app_id.as_str().to_string(),
+        node_id: target.id,
+        hostname: target.hostname.clone(),
         path: path.to_string(),
         content,
     }))
 }
 
-/// `PUT /api/v1/applications/{id}/config` — Atomic write with backup and automatic rollback on validation failure.
-pub async fn save_config(
-    Path(id): Path<String>,
-    Json(req): Json<SaveConfigRequest>,
-) -> Result<Json<ConfigValidationResponse>, ApiError> {
-    let Some(path) = allowlisted_config_path(&id) else {
-        return Err(ApiError::BadRequest(format!(
-            "no allowlisted config path for '{id}'"
-        )));
+async fn run_typed_app_job(
+    state: &AppState,
+    target: &NodeTarget,
+    actor: &str,
+    op: TypedOperation,
+) -> Result<ConfigValidationResponse, ApiError> {
+    let op_name = op.operation_name();
+    let raw_params =
+        serde_json::to_value(&op).map_err(|e| ApiError::Internal(format!("serialize op: {e}")))?;
+    let sanitized = sanitize_json(&raw_params);
+    let sanitized_str = serde_json::to_string(&sanitized)
+        .map_err(|e| ApiError::Internal(format!("json encode: {e}")))?;
+
+    let (job, _) = enqueue_idempotent_job(
+        &state.db,
+        &state.job_bus,
+        EnqueueJobInput {
+            node_id: target.id,
+            idempotency_key: &Uuid::new_v4().to_string(),
+            operation: op_name,
+            sanitized_params_json: &sanitized_str,
+            actor,
+            timeout_secs: 60,
+        },
+    )
+    .await?;
+
+    let app_str = match &op {
+        TypedOperation::ApplicationConfigWrite { app_id, .. }
+        | TypedOperation::ApplicationConfigRestore { app_id, .. }
+        | TypedOperation::ApplicationConfigValidate { app_id } => app_id.as_str().to_string(),
+        _ => String::new(),
     };
 
-    let backup_dir = std::path::Path::new("/opt/red-union/webserver/backups");
-    tokio::fs::create_dir_all(backup_dir)
-        .await
-        .map_err(|e| ApiError::Internal(format!("failed to create backup dir: {e}")))?;
-
-    let existing = tokio::fs::read_to_string(path).await.ok();
-    if let Some(ref prev) = existing {
-        let ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
-        let backup_path = backup_dir.join(format!("{id}-{ts}.conf"));
-        let _ = tokio::fs::write(&backup_path, prev).await;
+    if target.role == NodeRole::Agent {
+        record_event(
+            &state.db,
+            actor,
+            Some(target.id),
+            op_name,
+            &sanitized,
+            "queued",
+            None,
+        )
+        .await?;
+        return Ok(ConfigValidationResponse {
+            id: app_str,
+            node_id: target.id,
+            execution_target: target.execution_target(),
+            job_id: Some(job.id),
+            valid: true,
+            output: format!(
+                "Queued {op_name} for remote Worker '{}' (job {}).",
+                target.hostname, job.id
+            ),
+        });
     }
 
-    let tmp_path = format!("{path}.ru-tmp");
-    tokio::fs::write(&tmp_path, &req.content)
-        .await
-        .map_err(|e| ApiError::Internal(format!("failed to write temp config: {e}")))?;
-    tokio::fs::rename(&tmp_path, path)
-        .await
-        .map_err(|e| ApiError::Internal(format!("failed to apply config: {e}")))?;
+    let _ = transition_job_state(
+        &state.db,
+        &state.job_bus,
+        job.id,
+        JobState::Dispatched,
+        None,
+        None,
+    )
+    .await;
+    let _ = transition_job_state(
+        &state.db,
+        &state.job_bus,
+        job.id,
+        JobState::Running,
+        None,
+        None,
+    )
+    .await;
 
-    let (valid, output) = run_config_validation(&id).await?;
-    if !valid {
-        if let Some(prev) = existing {
-            let _ = tokio::fs::write(path, prev).await;
+    match execute_typed_operation(
+        state.runner.as_ref(),
+        &state.manifests_dir,
+        &state.os_info,
+        &op,
+    )
+    .await
+    {
+        Ok(res) => {
+            let result_json = serde_json::to_string(&res).ok();
+            let _ = transition_job_state(
+                &state.db,
+                &state.job_bus,
+                job.id,
+                JobState::Succeeded,
+                result_json.as_deref(),
+                None,
+            )
+            .await;
+            record_event(
+                &state.db,
+                actor,
+                Some(target.id),
+                op_name,
+                &sanitized,
+                "succeeded",
+                None,
+            )
+            .await?;
+            let out = res
+                .output
+                .map(|o| format!("{}{}", o.stdout, o.stderr).trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(res.summary);
+            Ok(ConfigValidationResponse {
+                id: app_str,
+                node_id: target.id,
+                execution_target: target.execution_target(),
+                job_id: Some(job.id),
+                valid: true,
+                output: out,
+            })
         }
-        return Err(ApiError::BadRequest(format!(
-            "configuration validation failed (rolled back): {output}"
+        Err(err) => {
+            let msg = err.to_string();
+            let _ = transition_job_state(
+                &state.db,
+                &state.job_bus,
+                job.id,
+                JobState::Failed,
+                None,
+                Some(&msg),
+            )
+            .await;
+            record_event(
+                &state.db,
+                actor,
+                Some(target.id),
+                op_name,
+                &sanitized,
+                "failed",
+                Some(&msg),
+            )
+            .await?;
+            Err(ApiError::BadRequest(msg))
+        }
+    }
+}
+
+/// `PUT /api/v1/applications/{id}/config` — Authenticated, node-scoped, typed, audited config update.
+pub async fn save_config(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
+    Json(req): Json<SaveConfigRequest>,
+) -> Result<Json<ConfigValidationResponse>, ApiError> {
+    principal.require(Permission::ManageApplicationConfig)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, req.node_id.or(query.node_id)).await?;
+    ensure_node_online(&target)?;
+
+    let op = TypedOperation::ApplicationConfigWrite {
+        app_id,
+        content: req.content,
+    };
+    op.validate()?;
+
+    let res = run_typed_app_job(&state, &target, &principal.username, op).await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Serialize)]
+pub struct RedisInfoResponse {
+    pub node_id: Uuid,
+    pub hostname: String,
+    pub available: bool,
+    pub redis_version: Option<String>,
+    pub uptime_in_seconds: Option<u64>,
+    pub role: Option<String>,
+    pub tcp_port: Option<u16>,
+    pub connected_clients: Option<u64>,
+    pub blocked_clients: Option<u64>,
+    pub used_memory_human: Option<String>,
+    pub used_memory_peak_human: Option<String>,
+    pub mem_fragmentation_ratio: Option<f64>,
+    pub rdb_last_bgsave_status: Option<String>,
+    pub rdb_changes_since_last_save: Option<u64>,
+    pub aof_enabled: Option<bool>,
+    pub aof_last_write_status: Option<String>,
+    pub evicted_keys: Option<u64>,
+    pub message: Option<String>,
+}
+
+/// `GET /api/v1/applications/redis-server/info` — Read-only `redis-cli INFO` parser.
+pub async fn get_redis_info(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Query(query): Query<NodeQuery>,
+) -> Result<Json<RedisInfoResponse>, ApiError> {
+    principal.require(Permission::ReadApplications)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
+
+    if target.role == NodeRole::Agent {
+        return Err(ApiError::ApplicationUnavailable(format!(
+            "Synchronous Redis INFO for remote Worker '{}' is not available; Master Redis will not be substituted.",
+            target.hostname
         )));
     }
 
-    Ok(Json(ConfigValidationResponse { id, valid, output }))
+    let output = tokio::process::Command::new("/usr/bin/redis-cli")
+        .arg("INFO")
+        .output()
+        .await;
+
+    let mut resp = RedisInfoResponse {
+        node_id: target.id,
+        hostname: target.hostname.clone(),
+        available: false,
+        redis_version: None,
+        uptime_in_seconds: None,
+        role: None,
+        tcp_port: None,
+        connected_clients: None,
+        blocked_clients: None,
+        used_memory_human: None,
+        used_memory_peak_human: None,
+        mem_fragmentation_ratio: None,
+        rdb_last_bgsave_status: None,
+        rdb_changes_since_last_save: None,
+        aof_enabled: None,
+        aof_last_write_status: None,
+        evicted_keys: None,
+        message: None,
+    };
+
+    let Ok(out) = output else {
+        resp.message = Some("redis-cli binary not available on Master host.".to_string());
+        return Ok(Json(resp));
+    };
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        resp.message = Some(if stderr.contains("NOAUTH") {
+            "Redis requires authentication.".to_string()
+        } else {
+            "Redis instance is unreachable.".to_string()
+        });
+        return Ok(Json(resp));
+    }
+
+    resp.available = true;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in stdout.lines() {
+        if let Some((k, v)) = line.trim().split_once(':') {
+            match k {
+                "redis_version" => resp.redis_version = Some(v.to_string()),
+                "uptime_in_seconds" => resp.uptime_in_seconds = v.parse().ok(),
+                "role" => resp.role = Some(v.to_string()),
+                "tcp_port" => resp.tcp_port = v.parse().ok(),
+                "connected_clients" => resp.connected_clients = v.parse().ok(),
+                "blocked_clients" => resp.blocked_clients = v.parse().ok(),
+                "used_memory_human" => resp.used_memory_human = Some(v.to_string()),
+                "used_memory_peak_human" => resp.used_memory_peak_human = Some(v.to_string()),
+                "mem_fragmentation_ratio" => resp.mem_fragmentation_ratio = v.parse().ok(),
+                "rdb_last_bgsave_status" => resp.rdb_last_bgsave_status = Some(v.to_string()),
+                "rdb_changes_since_last_save" => resp.rdb_changes_since_last_save = v.parse().ok(),
+                "aof_enabled" => resp.aof_enabled = Some(v == "1"),
+                "aof_last_write_status" => resp.aof_last_write_status = Some(v.to_string()),
+                "evicted_keys" => resp.evicted_keys = v.parse().ok(),
+                _ => {}
+            }
+        }
+    }
+
+    Ok(Json(resp))
 }
 
 /// `POST /api/v1/applications/{id}/config/validate`
 pub async fn validate_config(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<ConfigValidationResponse>, ApiError> {
-    let (valid, output) = run_config_validation(&id).await?;
-    Ok(Json(ConfigValidationResponse { id, valid, output }))
+    principal.require(Permission::ManageApplicationConfig)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
+
+    let op = TypedOperation::ApplicationConfigValidate { app_id };
+    let res = run_typed_app_job(&state, &target, &principal.username, op).await?;
+    Ok(Json(res))
 }
 
 /// `GET /api/v1/applications/{id}/config/history`
 pub async fn list_config_history(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<ConfigHistoryResponse>, ApiError> {
+    principal.require(Permission::ManageApplicationConfig)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
+
+    if target.role == NodeRole::Agent {
+        return Err(ApiError::ApplicationUnavailable(format!(
+            "Configuration backup history for remote Worker '{}' is not available via synchronous HTTP.",
+            target.hostname
+        )));
+    }
+
     let backup_dir = std::path::Path::new("/opt/red-union/webserver/backups");
     let mut backups = Vec::new();
     if let Ok(mut entries) = tokio::fs::read_dir(backup_dir).await {
-        let prefix = format!("{id}-");
+        let prefix = format!("{}-", app_id.as_str());
         while let Ok(Some(entry)) = entries.next_entry().await {
             if let Some(name) = entry.file_name().to_str() {
                 if name.starts_with(&prefix) && name.ends_with(".conf") {
@@ -608,31 +1040,127 @@ pub async fn list_config_history(
     }
     backups.sort();
     backups.reverse();
-    Ok(Json(ConfigHistoryResponse { id, backups }))
+    Ok(Json(ConfigHistoryResponse {
+        id: app_id.as_str().to_string(),
+        node_id: target.id,
+        backups,
+    }))
 }
 
 /// `POST /api/v1/applications/{id}/config/restore`
 pub async fn restore_config(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
     Json(req): Json<RestoreConfigRequest>,
 ) -> Result<Json<ConfigValidationResponse>, ApiError> {
-    let Some(path) = allowlisted_config_path(&id) else {
-        return Err(ApiError::BadRequest(format!(
-            "no allowlisted config path for '{id}'"
-        )));
+    principal.require(Permission::ManageApplicationConfig)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    let target = resolve_target_node(&state.db, req.node_id.or(query.node_id)).await?;
+    ensure_node_online(&target)?;
+
+    let op = TypedOperation::ApplicationConfigRestore {
+        app_id,
+        backup_name: req.backup_name,
     };
-    if req.backup_name.contains("..") || req.backup_name.contains('/') || !req.backup_name.starts_with(&format!("{id}-")) {
-        return Err(ApiError::BadRequest("invalid backup_name".to_string()));
+    op.validate()?;
+
+    let res = run_typed_app_job(&state, &target, &principal.username, op).await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Serialize)]
+pub struct DbServerStatusResponse {
+    pub id: String,
+    pub node_id: Uuid,
+    pub hostname: String,
+    pub available: bool,
+    pub version: Option<String>,
+    pub uptime: Option<u64>,
+    pub threads_connected: Option<u64>,
+    pub threads_running: Option<u64>,
+    pub questions: Option<u64>,
+    pub slow_queries: Option<u64>,
+    pub max_connections: Option<u64>,
+    pub message: Option<String>,
+}
+
+/// `GET /api/v1/applications/{id}/db-status` — Read-only MySQL/MariaDB server status.
+pub async fn get_db_server_status(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<String>,
+    Query(query): Query<NodeQuery>,
+) -> Result<Json<DbServerStatusResponse>, ApiError> {
+    principal.require(Permission::ReadApplications)?;
+    let app_id = ManagedAppId::parse(&id)?;
+    if !matches!(
+        app_id,
+        ManagedAppId::MysqlServer | ManagedAppId::MariadbServer
+    ) {
+        return Err(ApiError::BadRequest(format!(
+            "db-status is only supported for mysql-server or mariadb-server, got '{}'",
+            app_id.as_str()
+        )));
     }
-    let backup_path = std::path::Path::new("/opt/red-union/webserver/backups").join(&req.backup_name);
-    let content = tokio::fs::read_to_string(&backup_path)
-        .await
-        .map_err(|e| ApiError::BadRequest(format!("backup not found: {e}")))?;
 
-    tokio::fs::write(path, &content)
-        .await
-        .map_err(|e| ApiError::Internal(format!("failed to restore config: {e}")))?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    ensure_node_online(&target)?;
 
-    let (valid, output) = run_config_validation(&id).await?;
-    Ok(Json(ConfigValidationResponse { id, valid, output }))
+    if target.role == NodeRole::Agent {
+        return Err(ApiError::ApplicationUnavailable(format!(
+            "Synchronous DB status for remote Worker '{}' is not available; Master DB will not be substituted.",
+            target.hostname
+        )));
+    }
+
+    let mut resp = DbServerStatusResponse {
+        id: app_id.as_str().to_string(),
+        node_id: target.id,
+        hostname: target.hostname.clone(),
+        available: false,
+        version: None,
+        uptime: None,
+        threads_connected: None,
+        threads_running: None,
+        questions: None,
+        slow_queries: None,
+        max_connections: None,
+        message: None,
+    };
+
+    let output = tokio::process::Command::new("/usr/bin/mysql")
+        .args(["-N", "-B", "-e", "SHOW GLOBAL STATUS; SHOW VARIABLES LIKE 'max_connections'; SHOW VARIABLES LIKE 'version';"])
+        .output()
+        .await;
+
+    let Ok(out) = output else {
+        resp.message = Some("mysql client binary not available on Master host.".to_string());
+        return Ok(Json(resp));
+    };
+    if !out.status.success() {
+        resp.message =
+            Some("Database server is unreachable or requires authentication.".to_string());
+        return Ok(Json(resp));
+    }
+
+    resp.available = true;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in stdout.lines() {
+        if let Some((k, v)) = line.split_once('\t') {
+            match k.trim() {
+                "Uptime" => resp.uptime = v.trim().parse().ok(),
+                "Threads_connected" => resp.threads_connected = v.trim().parse().ok(),
+                "Threads_running" => resp.threads_running = v.trim().parse().ok(),
+                "Questions" => resp.questions = v.trim().parse().ok(),
+                "Slow_queries" => resp.slow_queries = v.trim().parse().ok(),
+                "max_connections" => resp.max_connections = v.trim().parse().ok(),
+                "version" => resp.version = Some(v.trim().to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    Ok(Json(resp))
 }

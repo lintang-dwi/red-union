@@ -56,8 +56,10 @@ pub struct CreateJobResponse {
 /// `GET /api/v1/jobs` — Lists recent jobs across the fleet.
 pub async fn list_jobs(
     State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Query(query): Query<JobsQuery>,
 ) -> Result<Json<JobsListResponse>, ApiError> {
+    principal.require(Permission::ReadFleet)?;
     let limit = query.limit.unwrap_or(50);
     if !(1..=200).contains(&limit) {
         return Err(ApiError::BadRequest(
@@ -124,6 +126,17 @@ pub async fn create_job(
         None,
     )
     .await?;
+
+    if created && target == ExecutionTarget::RemoteAgent && req.parameters != sanitized_params {
+        let mut map = state.ephemeral_job_params.write().await;
+        map.insert(
+            (job.id, req.node_id),
+            (
+                req.parameters.clone(),
+                chrono::Utc::now() + chrono::Duration::minutes(10),
+            ),
+        );
+    }
 
     if created && target == ExecutionTarget::MasterLocal {
         let db = state.db.clone();

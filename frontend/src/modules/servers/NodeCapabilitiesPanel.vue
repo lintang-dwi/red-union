@@ -28,10 +28,11 @@ const webServers = ref("nginx");
 const databases = ref("mariadb");
 
 async function loadCapabilities(): Promise<void> {
+  if (!fleet.authToken) return;
   loading.value = true;
   error.value = null;
   try {
-    const data = await controlPlaneApi.getNodeCapabilities(props.nodeId);
+    const data = await controlPlaneApi.getNodeCapabilities(fleet.authToken, props.nodeId);
     roles.value = data.capabilities.roles;
     phpVersions.value = data.capabilities.php_versions.join(", ");
     webServers.value = data.capabilities.web_servers.join(", ");

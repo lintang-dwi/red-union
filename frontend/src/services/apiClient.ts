@@ -1,18 +1,29 @@
 import type {
   ApiErrorBody,
+  ApplicationCapabilities,
+  ApplicationConfigResponse,
+  ApplicationLogsResponse,
+  ApplicationStatusResponse,
   AuditListResponse,
+  ConfigHistoryResponse,
+  ConfigValidationResponse,
   CreateEnrollmentTokenResponse,
   CreateJobRequest,
   CreateJobResponse,
   CreateWebsiteRequest,
   HealthResponse,
+  InstalledSoftwareResponse,
   JobsListResponse,
   JobStreamEvent,
   JobSummary,
   LoginResponse,
   ManifestsListResponse,
+  MonitoringResponse,
+  NodeCapabilitiesPayload,
   NodesListResponse,
   Principal,
+  RedisInfoResponse,
+  SetupStatusResponse,
   WebsiteActionResponse,
   WebsitesListResponse,
 } from "@/types/api";
@@ -23,10 +34,40 @@ export class ApiClientError extends Error {
   constructor(
     message: string,
     public readonly status?: number,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiClientError";
   }
+
+  get isUnauthorized(): boolean {
+    return this.status === 401;
+  }
+
+  get isForbidden(): boolean {
+    return this.status === 403;
+  }
+
+  get isUnavailable(): boolean {
+    return this.status === 503;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+function buildQuery(params: Record<string, string | number | undefined | null>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v).length > 0) {
+      sp.set(k, String(v));
+    }
+  }
+  const qs = sp.toString();
+  return qs ? `?${qs}` : "";
 }
 
 async function requestJson<T>(
@@ -55,15 +96,21 @@ async function requestJson<T>(
 
   if (!response.ok) {
     let safeMessage = `Request failed with status ${response.status}.`;
-    try {
-      const body = (await response.json()) as ApiErrorBody;
-      if (body.error?.message) {
-        safeMessage = body.error.message;
+    let errorCode: string | undefined;
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      try {
+        const body = (await response.json()) as ApiErrorBody;
+        if (body.error?.message) safeMessage = body.error.message;
+        if (body.error?.code) errorCode = body.error.code;
+      } catch {
+        // Preserve fallback message if JSON error body is malformed.
       }
-    } catch {
-      // Preserve fallback message if body is not JSON.
     }
-    throw new ApiClientError(safeMessage, response.status);
+    if (response.status === 401 && options.token && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    throw new ApiClientError(safeMessage, response.status, errorCode);
   }
 
   if (response.status === 204) {
@@ -79,17 +126,35 @@ async function requestJson<T>(
 
 export const controlPlaneApi = {
   getHealth: (signal?: AbortSignal) => requestJson<HealthResponse>("/health", { signal }),
-  listNodes: (signal?: AbortSignal) => requestJson<NodesListResponse>("/nodes", { signal }),
-  listJobs: (limit = 50, signal?: AbortSignal) =>
-    requestJson<JobsListResponse>(`/jobs?limit=${limit}`, { signal }),
-  listManifests: (signal?: AbortSignal) =>
-    requestJson<ManifestsListResponse>("/manifests", { signal }),
+  getSetupStatus: (signal?: AbortSignal) =>
+    requestJson<SetupStatusResponse>("/setup/status", { signal }),
+  initializeSetup: (username: string, password: string) =>
+    requestJson<LoginResponse>("/setup/initialize", {
+      method: "POST",
+      body: { username, password },
+    }),
   login: (username: string, password: string) =>
     requestJson<LoginResponse>("/auth/login", {
       method: "POST",
       body: { username, password },
     }),
-  me: (token: string) => requestJson<Principal>("/auth/me", { token }),
+  me: (token: string, signal?: AbortSignal) =>
+    requestJson<Principal>("/auth/me", { token, signal }),
+
+  listNodes: (token: string, signal?: AbortSignal) =>
+    requestJson<NodesListResponse>("/nodes", { token, signal }),
+  listJobs: (token: string, limit = 50, signal?: AbortSignal) =>
+    requestJson<JobsListResponse>(`/jobs${buildQuery({ limit })}`, { token, signal }),
+  listManifests: (token: string, signal?: AbortSignal) =>
+    requestJson<ManifestsListResponse>("/manifests", { token, signal }),
+  getInstalledSoftware: (token: string, nodeId?: string, signal?: AbortSignal) =>
+    requestJson<InstalledSoftwareResponse>(
+      `/software/installed${buildQuery({ node_id: nodeId })}`,
+      { token, signal },
+    ),
+  getMonitoring: (token: string, signal?: AbortSignal) =>
+    requestJson<MonitoringResponse>("/monitoring", { token, signal }),
+
   createJob: (token: string, req: CreateJobRequest) =>
     requestJson<CreateJobResponse>("/jobs", {
       method: "POST",
@@ -102,14 +167,15 @@ export const controlPlaneApi = {
       token,
     }),
   revokeNode: (token: string, nodeId: string) =>
-    requestJson<{ revoked: boolean }>(`/nodes/${nodeId}/revoke`, {
+    requestJson<{ revoked: boolean }>(`/nodes/${encodeURIComponent(nodeId)}/revoke`, {
       method: "POST",
       token,
     }),
-  listAuditEvents: (token: string, limit = 50) =>
-    requestJson<AuditListResponse>(`/audit?limit=${limit}`, { token }),
-  listWebsites: (signal?: AbortSignal) =>
-    requestJson<WebsitesListResponse>("/websites", { signal }),
+  listAuditEvents: (token: string, limit = 50, signal?: AbortSignal) =>
+    requestJson<AuditListResponse>(`/audit${buildQuery({ limit })}`, { token, signal }),
+
+  listWebsites: (token: string, signal?: AbortSignal) =>
+    requestJson<WebsitesListResponse>("/websites", { token, signal }),
   createWebsite: (token: string, req: CreateWebsiteRequest) =>
     requestJson<WebsiteActionResponse>("/websites", {
       method: "POST",
@@ -117,46 +183,127 @@ export const controlPlaneApi = {
       token,
     }),
   issueWebsiteSsl: (token: string, websiteId: string, email: string) =>
-    requestJson<JobSummary>(`/websites/${websiteId}/ssl`, {
+    requestJson<JobSummary>(`/websites/${encodeURIComponent(websiteId)}/ssl`, {
       method: "POST",
       body: { email },
       token,
     }),
   checkWebsiteHealth: (token: string, websiteId: string) =>
-    requestJson<JobSummary>(`/websites/${websiteId}/health`, {
+    requestJson<JobSummary>(`/websites/${encodeURIComponent(websiteId)}/health`, {
       method: "POST",
       token,
     }),
-  getNodeCapabilities: (nodeId: string) =>
-    requestJson<{ capabilities: { roles: string[]; php_versions: string[]; web_servers: string[]; databases: string[] } }>(
+
+  getNodeCapabilities: (token: string, nodeId: string, signal?: AbortSignal) =>
+    requestJson<{ node_id: string; capabilities: NodeCapabilitiesPayload }>(
       `/nodes/${encodeURIComponent(nodeId)}/capabilities`,
+      { token, signal },
     ),
-  updateNodeCapabilities: (
-    token: string,
-    nodeId: string,
-    payload: { roles: string[]; php_versions: string[]; web_servers: string[]; databases: string[] },
-  ) =>
-    requestJson<{ capabilities: { roles: string[]; php_versions: string[]; web_servers: string[]; databases: string[] } }>(
+  updateNodeCapabilities: (token: string, nodeId: string, payload: NodeCapabilitiesPayload) =>
+    requestJson<{ node_id: string; capabilities: NodeCapabilitiesPayload }>(
       `/nodes/${encodeURIComponent(nodeId)}/capabilities`,
       { method: "PUT", body: payload, token },
     ),
-  listDnsZones: () =>
-    requestJson<{ zones: Array<{ id: string; node_id: string; zone: string; primary_ns: string; admin_email: string; ttl: number; sync_status: string }> }>(
-      "/dns/zones",
+
+  getApplicationCapabilities: (token: string, appId: string, signal?: AbortSignal) =>
+    requestJson<ApplicationCapabilities>(
+      `/applications/${encodeURIComponent(appId)}/capabilities`,
+      { token, signal },
     ),
+  getRedisInfo: (token: string, nodeId?: string, signal?: AbortSignal) =>
+    requestJson<RedisInfoResponse>(
+      `/applications/redis-server/info${buildQuery({ node_id: nodeId })}`,
+      { token, signal },
+    ),
+  getApplicationStatus: (token: string, appId: string, nodeId?: string, signal?: AbortSignal) =>
+    requestJson<ApplicationStatusResponse>(
+      `/applications/${encodeURIComponent(appId)}/status${buildQuery({ node_id: nodeId })}`,
+      { token, signal },
+    ),
+  getApplicationConfig: (token: string, appId: string, nodeId?: string, signal?: AbortSignal) =>
+    requestJson<ApplicationConfigResponse>(
+      `/applications/${encodeURIComponent(appId)}/config${buildQuery({ node_id: nodeId })}`,
+      { token, signal },
+    ),
+  getApplicationLogs: (
+    token: string,
+    appId: string,
+    params: { node_id?: string; type?: string; q?: string },
+    signal?: AbortSignal,
+  ) =>
+    requestJson<ApplicationLogsResponse>(
+      `/applications/${encodeURIComponent(appId)}/logs${buildQuery(params)}`,
+      { token, signal },
+    ),
+  listApplicationConfigHistory: (
+    token: string,
+    appId: string,
+    nodeId?: string,
+    signal?: AbortSignal,
+  ) =>
+    requestJson<ConfigHistoryResponse>(
+      `/applications/${encodeURIComponent(appId)}/config/history${buildQuery({ node_id: nodeId })}`,
+      { token, signal },
+    ),
+  saveApplicationConfig: (token: string, appId: string, content: string, nodeId?: string) =>
+    requestJson<ConfigValidationResponse>(
+      `/applications/${encodeURIComponent(appId)}/config`,
+      { method: "PUT", body: { node_id: nodeId, content }, token },
+    ),
+  validateApplicationConfig: (token: string, appId: string, nodeId?: string) =>
+    requestJson<ConfigValidationResponse>(
+      `/applications/${encodeURIComponent(appId)}/config/validate${buildQuery({ node_id: nodeId })}`,
+      { method: "POST", token },
+    ),
+  restoreApplicationConfig: (
+    token: string,
+    appId: string,
+    backupName: string,
+    nodeId?: string,
+  ) =>
+    requestJson<ConfigValidationResponse>(
+      `/applications/${encodeURIComponent(appId)}/config/restore`,
+      { method: "POST", body: { node_id: nodeId, backup_name: backupName }, token },
+    ),
+
+  listDnsZones: (token: string, signal?: AbortSignal) =>
+    requestJson<{
+      zones: Array<{
+        id: string;
+        node_id: string;
+        zone: string;
+        primary_ns: string;
+        admin_email: string;
+        ttl: number;
+        sync_status: string;
+      }>;
+    }>("/dns/zones", { token, signal }),
   createDnsZone: (
     token: string,
-    payload: { node_id: string; zone: string; primary_ns: string; admin_email: string; ttl: number },
+    payload: {
+      node_id: string;
+      zone: string;
+      primary_ns: string;
+      admin_email: string;
+      ttl: number;
+    },
   ) =>
     requestJson<{ id: string }>("/dns/zones", {
       method: "POST",
       body: payload,
       token,
     }),
-  listDnsRecords: (zoneId: string) =>
-    requestJson<{ records: Array<{ id: string; zone_id: string; name: string; record_type: string; value: string; ttl: number }> }>(
-      `/dns/zones/${encodeURIComponent(zoneId)}/records`,
-    ),
+  listDnsRecords: (token: string, zoneId: string, signal?: AbortSignal) =>
+    requestJson<{
+      records: Array<{
+        id: string;
+        zone_id: string;
+        name: string;
+        record_type: string;
+        value: string;
+        ttl: number;
+      }>;
+    }>(`/dns/zones/${encodeURIComponent(zoneId)}/records`, { token, signal }),
   createDnsRecord: (
     token: string,
     zoneId: string,
@@ -175,6 +322,7 @@ export const controlPlaneApi = {
         token,
       },
     ),
+
   subscribeJobsStream: (
     onEvent: (ev: JobStreamEvent) => void,
     onStatusChange?: (connected: boolean) => void,
@@ -196,7 +344,12 @@ export const controlPlaneApi = {
           });
           if (!response.ok || !response.body) {
             onStatusChange?.(false);
-            if (response.status === 401 || response.status === 403) return;
+            if (response.status === 401 || response.status === 403) {
+              if (response.status === 401 && token && unauthorizedHandler) {
+                unauthorizedHandler();
+              }
+              return;
+            }
             throw new Error(`SSE HTTP ${response.status}`);
           }
 

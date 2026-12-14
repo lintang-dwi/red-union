@@ -205,8 +205,20 @@ pub async fn setup_initialize(
     State(state): State<AppState>,
     Json(req): Json<SetupInitRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
+    if req.username.trim().len() < 3 || req.password.len() < 8 {
+        return Err(ApiError::BadRequest(
+            "Username must be >= 3 chars and password >= 8 chars.".to_string(),
+        ));
+    }
+
+    let hash = hash_password(&req.password)?;
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let username = req.username.trim().to_string();
+
+    let mut tx = state.db.begin().await?;
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-        .fetch_one(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
     if count > 0 {
         return Err(ApiError::Forbidden(
@@ -214,17 +226,23 @@ pub async fn setup_initialize(
         ));
     }
 
-    if req.username.trim().len() < 3 || req.password.len() < 8 {
-        return Err(ApiError::BadRequest(
-            "Username must be >= 3 chars and password >= 8 chars.".to_string(),
-        ));
-    }
+    sqlx::query(
+        "INSERT INTO users (id, username, password_hash, role, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(id)
+    .bind(&username)
+    .bind(hash)
+    .bind(Role::Admin.as_str())
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
 
-    ensure_bootstrap_user(&state.db, req.username.trim(), &req.password, Role::Admin).await?;
     login(
         State(state),
         Json(LoginRequest {
-            username: req.username.trim().to_string(),
+            username,
             password: req.password,
         }),
     )

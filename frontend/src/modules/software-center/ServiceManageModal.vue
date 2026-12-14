@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
-import type { PackageManifest } from "@/types/api";
+import type {
+  ApplicationCapabilities,
+  ApplicationStatusResponse,
+  PackageManifest,
+  RedisInfoResponse,
+} from "@/types/api";
 
 const props = defineProps<{ manifest: PackageManifest }>();
 const emit = defineEmits<{ close: []; action: [operation: "package.install" | "package.remove"] }>();
@@ -19,14 +25,6 @@ const fleet = useFleetStore();
 const activeTab = ref<ServiceTab>("overview");
 const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
-
-const supportsPersistence = computed(
-  () =>
-    props.manifest.package.id === "redis-server" ||
-    props.manifest.package.id === "mysql-server" ||
-    props.manifest.package.id === "mariadb-server" ||
-    props.manifest.package.id === "postgresql",
-);
 
 const isNginx = computed(() => props.manifest.package.id === "nginx");
 
@@ -48,75 +46,106 @@ const servicePort = ref(props.manifest.package.id === "redis-server" ? 6379 : 11
 const maxMemory = ref("256mb");
 const persistenceMode = ref<"rdb" | "aof" | "none">("rdb");
 
-const liveStatus = ref<{
-  state: string;
-  health: string;
-  pid: number | null;
-  startup_enabled: boolean | null;
-  active_since: string | null;
-} | null>(null);
+const liveStatus = ref<ApplicationStatusResponse | null>(null);
+const appCapabilities = ref<ApplicationCapabilities | null>(null);
+const redisInfo = ref<RedisInfoResponse | null>(null);
 const liveConfig = ref<string>("");
 const liveLogs = ref<string[]>([]);
 const logType = ref<"error" | "access" | "service">("error");
 const logSearch = ref("");
 const configBackups = ref<string[]>([]);
+let detailsAbort: AbortController | null = null;
 
 async function loadAppDetails(): Promise<void> {
+  const token = fleet.authToken;
+  if (!token) {
+    errorMsg.value = "Sign in as Operator or Admin to inspect application state.";
+    return;
+  }
   const id = props.manifest.package.id;
-  try {
-    const [statusRes, configRes, logsRes, histRes] = await Promise.all([
-      fetch(`/api/v1/applications/${id}/status`),
-      fetch(`/api/v1/applications/${id}/config`),
-      fetch(`/api/v1/applications/${id}/logs?type=${logType.value}&q=${encodeURIComponent(logSearch.value)}`),
-      fetch(`/api/v1/applications/${id}/config/history`),
-    ]);
-    if (statusRes.ok) liveStatus.value = await statusRes.json();
-    if (configRes.ok) {
-      const cfg = (await configRes.json()) as { content?: string };
-      liveConfig.value = cfg.content ?? "";
-    }
-    if (logsRes.ok) {
-      const lg = (await logsRes.json()) as { lines?: string[] };
-      liveLogs.value = lg.lines ?? [];
-    }
-    if (histRes.ok) {
-      const h = (await histRes.json()) as { backups?: string[] };
-      configBackups.value = h.backups ?? [];
-    }
-  } catch {
-    // Ignore transient errors.
+  const nodeId = fleet.targetNodeForAction?.id;
+  detailsAbort?.abort();
+  detailsAbort = new AbortController();
+  const signal = detailsAbort.signal;
+
+  errorMsg.value = null;
+  const [capsRes, statusRes, configRes, logsRes, histRes] = await Promise.allSettled([
+    controlPlaneApi.getApplicationCapabilities(token, id, signal),
+    controlPlaneApi.getApplicationStatus(token, id, nodeId, signal),
+    controlPlaneApi.getApplicationConfig(token, id, nodeId, signal),
+    controlPlaneApi.getApplicationLogs(
+      token,
+      id,
+      { node_id: nodeId, type: logType.value, q: logSearch.value },
+      signal,
+    ),
+    controlPlaneApi.listApplicationConfigHistory(token, id, nodeId, signal),
+  ]);
+
+  if (capsRes.status === "fulfilled") appCapabilities.value = capsRes.value;
+  if (statusRes.status === "fulfilled") liveStatus.value = statusRes.value;
+  if (id === "redis-server") {
+    controlPlaneApi
+      .getRedisInfo(token, nodeId, signal)
+      .then((info) => {
+        redisInfo.value = info;
+      })
+      .catch(() => {
+        redisInfo.value = null;
+      });
+  }
+  if (configRes.status === "fulfilled") liveConfig.value = configRes.value.content;
+  if (logsRes.status === "fulfilled") liveLogs.value = logsRes.value.lines;
+  if (histRes.status === "fulfilled") configBackups.value = histRes.value.backups;
+
+  if (statusRes.status === "rejected" && !(statusRes.reason instanceof DOMException)) {
+    errorMsg.value =
+      statusRes.reason instanceof Error
+        ? statusRes.reason.message
+        : "Failed to load application status.";
+  } else if (configRes.status === "rejected" && !(configRes.reason instanceof DOMException)) {
+    errorMsg.value =
+      configRes.reason instanceof Error
+        ? configRes.reason.message
+        : "Unable to read configuration on this node.";
   }
 }
 
 async function saveConfig(): Promise<void> {
+  if (!fleet.authToken) {
+    errorMsg.value = "Sign in as Operator or Admin before saving configuration.";
+    return;
+  }
   const id = props.manifest.package.id;
+  const nodeId = fleet.targetNodeForAction?.id;
   feedback.value = null;
   errorMsg.value = null;
   try {
-    const res = await fetch(`/api/v1/applications/${id}/config`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: liveConfig.value }),
-    });
-    if (!res.ok) {
-      const err = (await res.json()) as { error?: string };
-      errorMsg.value = err.error ?? "Configuration validation failed (rolled back).";
-      return;
-    }
-    feedback.value = "Configuration validated and applied.";
+    const res = await controlPlaneApi.saveApplicationConfig(
+      fleet.authToken,
+      id,
+      liveConfig.value,
+      nodeId,
+    );
+    feedback.value = res.output || "Configuration validated and applied.";
     void loadAppDetails();
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : "Failed to save configuration.";
+    errorMsg.value =
+      err instanceof Error ? err.message : "Configuration validation failed (rolled back).";
   }
 }
 
 async function validateConfig(): Promise<void> {
+  if (!fleet.authToken) {
+    errorMsg.value = "Sign in as Operator or Admin before validating configuration.";
+    return;
+  }
   const id = props.manifest.package.id;
+  const nodeId = fleet.targetNodeForAction?.id;
   feedback.value = null;
   errorMsg.value = null;
   try {
-    const res = await fetch(`/api/v1/applications/${id}/config/validate`, { method: "POST" });
-    const data = (await res.json()) as { valid?: boolean; output?: string };
+    const data = await controlPlaneApi.validateApplicationConfig(fleet.authToken, id, nodeId);
     if (data.valid) {
       feedback.value = `Validation passed: ${data.output || "OK"}`;
     } else {
@@ -128,20 +157,22 @@ async function validateConfig(): Promise<void> {
 }
 
 async function restoreBackup(backupName: string): Promise<void> {
+  if (!fleet.authToken) {
+    errorMsg.value = "Sign in as Operator or Admin before restoring backups.";
+    return;
+  }
   const id = props.manifest.package.id;
+  const nodeId = fleet.targetNodeForAction?.id;
   feedback.value = null;
   errorMsg.value = null;
   try {
-    const res = await fetch(`/api/v1/applications/${id}/config/restore`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ backup_name: backupName }),
-    });
-    if (!res.ok) {
-      errorMsg.value = "Failed to restore backup.";
-      return;
-    }
-    feedback.value = `Restored ${backupName}.`;
+    const res = await controlPlaneApi.restoreApplicationConfig(
+      fleet.authToken,
+      id,
+      backupName,
+      nodeId,
+    );
+    feedback.value = res.output || `Restored ${backupName}.`;
     void loadAppDetails();
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : "Restore failed.";
@@ -149,15 +180,23 @@ async function restoreBackup(backupName: string): Promise<void> {
 }
 
 const tabs = computed(() => {
+  const caps = appCapabilities.value;
   const list: Array<{ id: ServiceTab; label: string }> = [
     { id: "overview", label: "Overview" },
-    { id: "service", label: "Service" },
-    { id: "optimization", label: "Optimization" },
-    { id: "config", label: "Config File" },
-    { id: "logs", label: "Logs" },
-    { id: "monitoring", label: "Monitoring" },
   ];
-  if (supportsPersistence.value) {
+  if (!caps || caps.service_control) {
+    list.push({ id: "service", label: "Service" });
+  }
+  if (!caps || caps.configuration) {
+    list.push({ id: "config", label: "Config File" });
+  }
+  if (!caps || caps.error_logs || caps.access_logs) {
+    list.push({ id: "logs", label: "Logs" });
+  }
+  if (props.manifest.package.id === "redis-server") {
+    list.push({ id: "monitoring", label: "Monitoring" });
+  }
+  if (caps?.persistence) {
     list.push({ id: "persistence", label: "Persistence" });
   }
   return list;
@@ -197,6 +236,9 @@ async function dispatchService(action: string): Promise<void> {
   } else if (id === "mysql-server" || id === "mariadb-server") {
     operation = "database.manage_service";
     parameters = { engine: id === "mariadb-server" ? "mariadb" : "mysql", action };
+  } else if (id === "redis-server") {
+    operation = "redis.manage_service";
+    parameters = { action };
   } else {
     errorMsg.value = `Service control (${action}) for ${id} is not yet registered in operation-registry.`;
     return;
@@ -218,7 +260,10 @@ onMounted(() => {
   window.addEventListener("keydown", handleKeydown);
   void loadAppDetails();
 });
-onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", handleKeydown);
+  detailsAbort?.abort();
+});
 </script>
 
 <template>
@@ -231,7 +276,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
   >
     <div class="ru-surface ru-modal">
       <header class="ru-modal__header">
-        <strong>{{ manifest.package.name }} ({{ manifest.package.version }})</strong>
+        <div>
+          <strong>{{ manifest.package.name }} ({{ manifest.package.version }})</strong>
+          <span v-if="fleet.targetNodeForAction" class="ru-mono" style="margin-left: 10px; font-size: 12px;">
+            Node: {{ fleet.targetNodeForAction.hostname }} ({{ fleet.targetNodeForAction.role }})
+          </span>
+        </div>
         <button type="button" class="ru-btn ru-btn--secondary" @click="emit('close')">
           Close
         </button>

@@ -62,6 +62,94 @@ pub enum DatabaseEngine {
     Postgresql,
 }
 
+/// Allowlisted application identifiers for typed configuration operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ManagedAppId {
+    #[serde(rename = "nginx")]
+    Nginx,
+    #[serde(rename = "apache2")]
+    Apache2,
+    #[serde(rename = "php-8.1")]
+    Php81,
+    #[serde(rename = "php-8.2")]
+    Php82,
+    #[serde(rename = "php-8.3")]
+    Php83,
+    #[serde(rename = "php-8.4")]
+    Php84,
+    #[serde(rename = "mysql-server")]
+    MysqlServer,
+    #[serde(rename = "mariadb-server")]
+    MariadbServer,
+    #[serde(rename = "postgresql")]
+    Postgresql,
+    #[serde(rename = "redis-server")]
+    RedisServer,
+    #[serde(rename = "memcached")]
+    Memcached,
+    #[serde(rename = "phpmyadmin")]
+    PhpMyAdmin,
+}
+
+impl ManagedAppId {
+    /// Parses a string identifier into a validated `ManagedAppId`.
+    pub fn parse(id: &str) -> Result<Self, RegistryError> {
+        match id {
+            "nginx" => Ok(Self::Nginx),
+            "apache2" => Ok(Self::Apache2),
+            "php-8.1" => Ok(Self::Php81),
+            "php-8.2" => Ok(Self::Php82),
+            "php-8.3" => Ok(Self::Php83),
+            "php-8.4" => Ok(Self::Php84),
+            "mysql-server" => Ok(Self::MysqlServer),
+            "mariadb-server" => Ok(Self::MariadbServer),
+            "postgresql" => Ok(Self::Postgresql),
+            "phpmyadmin" => Ok(Self::PhpMyAdmin),
+            "redis-server" => Ok(Self::RedisServer),
+            "memcached" => Ok(Self::Memcached),
+            other => Err(RegistryError::InvalidParameters(format!(
+                "unsupported or disallowed application id '{other}'"
+            ))),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Nginx => "nginx",
+            Self::Apache2 => "apache2",
+            Self::Php81 => "php-8.1",
+            Self::Php82 => "php-8.2",
+            Self::Php83 => "php-8.3",
+            Self::Php84 => "php-8.4",
+            Self::MysqlServer => "mysql-server",
+            Self::MariadbServer => "mariadb-server",
+            Self::Postgresql => "postgresql",
+            Self::PhpMyAdmin => "phpmyadmin",
+            Self::RedisServer => "redis-server",
+            Self::Memcached => "memcached",
+        }
+    }
+
+    #[must_use]
+    pub const fn config_path(self) -> &'static str {
+        match self {
+            Self::Nginx => "/etc/nginx/nginx.conf",
+            Self::Apache2 => "/etc/apache2/apache2.conf",
+            Self::Php81 => "/etc/php/8.1/fpm/php.ini",
+            Self::Php82 => "/etc/php/8.2/fpm/php.ini",
+            Self::Php83 => "/etc/php/8.3/fpm/php.ini",
+            Self::Php84 => "/etc/php/8.4/fpm/php.ini",
+            Self::MysqlServer => "/etc/mysql/mysql.conf.d/mysqld.cnf",
+            Self::MariadbServer => "/etc/mysql/mariadb.conf.d/50-server.cnf",
+            Self::Postgresql => "/etc/postgresql/16/main/postgresql.conf",
+            Self::PhpMyAdmin => "/etc/phpmyadmin/config.inc.php",
+            Self::RedisServer => "/etc/redis/redis.conf",
+            Self::Memcached => "/etc/memcached.conf",
+        }
+    }
+}
+
 /// Closed catalog of all allowlisted Phase 1 host operations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "params", rename_all = "snake_case")]
@@ -94,6 +182,23 @@ pub enum TypedOperation {
         version: String,
         lines: u16,
     },
+    PhpPoolUpsert {
+        pool_name: String,
+        version: String,
+        user: String,
+        group: String,
+        listen_socket: String,
+        pm_mode: String,
+        max_children: u16,
+        start_servers: u16,
+        min_spare_servers: u16,
+        max_spare_servers: u16,
+        max_requests: u32,
+    },
+    PhpPoolDelete {
+        version: String,
+        pool_name: String,
+    },
     WebServerInstall {
         engine: WebServerEngine,
     },
@@ -104,6 +209,35 @@ pub enum TypedOperation {
         engine: WebServerEngine,
         action: ServiceAction,
     },
+    WebServerEnableServerBlock {
+        name: String,
+    },
+    WebServerDisableServerBlock {
+        name: String,
+    },
+    ApacheVhostEnable {
+        name: String,
+    },
+    ApacheVhostDisable {
+        name: String,
+    },
+    ApacheVhostUpsert {
+        name: String,
+        server_name: String,
+        listen_port: u16,
+        document_root: String,
+        php_fpm_socket: Option<String>,
+    },
+    ApacheVhostDelete {
+        name: String,
+    },
+    PhpMyAdminConfigure {
+        webserver: WebServerEngine,
+        php_version: String,
+        bind_mode: String,
+        domain: Option<String>,
+    },
+    PhpMyAdminUninstall,
     DatabaseEngineInstall {
         engine: DatabaseEngine,
     },
@@ -220,6 +354,43 @@ pub enum TypedOperation {
         site_slug: String,
         enabled: bool,
     },
+    ApplicationConfigWrite {
+        app_id: ManagedAppId,
+        content: String,
+    },
+    ApplicationConfigRestore {
+        app_id: ManagedAppId,
+        backup_name: String,
+    },
+    ApplicationConfigValidate {
+        app_id: ManagedAppId,
+    },
+    RedisManageService {
+        action: ServiceAction,
+    },
+    RedisSetPersistence {
+        rdb_enabled: bool,
+        rdb_save_rules: Vec<String>,
+        aof_enabled: bool,
+        aof_fsync: String,
+    },
+    DatabaseGrantPrivileges {
+        engine: DatabaseEngine,
+        database_name: String,
+        username: String,
+        privileges: Vec<String>,
+    },
+    DatabaseRevokePrivileges {
+        engine: DatabaseEngine,
+        database_name: String,
+        username: String,
+        privileges: Vec<String>,
+    },
+    DatabaseUserSetPassword {
+        engine: DatabaseEngine,
+        username: String,
+        password: String,
+    },
 }
 
 impl TypedOperation {
@@ -235,9 +406,19 @@ impl TypedOperation {
             Self::PhpInstallExtension { .. } => "php.install_extension",
             Self::PhpUpdateConfig { .. } => "php.update_config",
             Self::PhpReadLogs { .. } => "php.read_logs",
+            Self::PhpPoolUpsert { .. } => "php.pool_upsert",
+            Self::PhpPoolDelete { .. } => "php.pool_delete",
             Self::WebServerInstall { .. } => "webserver.install",
             Self::WebServerTestConfig { .. } => "webserver.test_config",
             Self::WebServerManageService { .. } => "webserver.manage_service",
+            Self::WebServerEnableServerBlock { .. } => "webserver.enable_server_block",
+            Self::WebServerDisableServerBlock { .. } => "webserver.disable_server_block",
+            Self::ApacheVhostEnable { .. } => "apache.vhost_enable",
+            Self::ApacheVhostDisable { .. } => "apache.vhost_disable",
+            Self::ApacheVhostUpsert { .. } => "apache.vhost_upsert",
+            Self::ApacheVhostDelete { .. } => "apache.vhost_delete",
+            Self::PhpMyAdminConfigure { .. } => "phpmyadmin.configure",
+            Self::PhpMyAdminUninstall => "phpmyadmin.uninstall",
             Self::DatabaseEngineInstall { .. } => "database.install_engine",
             Self::DatabaseEngineManageService { .. } => "database.manage_service",
             Self::DatabaseCreate { .. } => "database.create",
@@ -266,6 +447,14 @@ impl TypedOperation {
             Self::SiteToggleWaf { .. } => "website.toggle_waf",
             Self::BackupOffsiteSync { .. } => "backup.offsite_sync",
             Self::SftpConfigureUser { .. } => "sftp.configure_user",
+            Self::ApplicationConfigWrite { .. } => "application.config_write",
+            Self::ApplicationConfigRestore { .. } => "application.config_restore",
+            Self::ApplicationConfigValidate { .. } => "application.config_validate",
+            Self::RedisManageService { .. } => "redis.manage_service",
+            Self::RedisSetPersistence { .. } => "redis.set_persistence",
+            Self::DatabaseGrantPrivileges { .. } => "database.grant_privileges",
+            Self::DatabaseRevokePrivileges { .. } => "database.revoke_privileges",
+            Self::DatabaseUserSetPassword { .. } => "database.user_set_password",
         }
     }
 
@@ -322,6 +511,38 @@ impl TypedOperation {
                 version: req_str(params, "version")?,
                 lines: params.get("lines").and_then(|v| v.as_u64()).unwrap_or(100) as u16,
             },
+            "php.pool_upsert" => Self::PhpPoolUpsert {
+                pool_name: req_str(params, "pool_name")?,
+                version: req_str(params, "version")?,
+                user: req_str(params, "user")?,
+                group: req_str(params, "group")?,
+                listen_socket: req_str(params, "listen_socket")?,
+                pm_mode: req_str(params, "pm_mode")?,
+                max_children: params
+                    .get("max_children")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(10) as u16,
+                start_servers: params
+                    .get("start_servers")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2) as u16,
+                min_spare_servers: params
+                    .get("min_spare_servers")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1) as u16,
+                max_spare_servers: params
+                    .get("max_spare_servers")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(4) as u16,
+                max_requests: params
+                    .get("max_requests")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(500) as u32,
+            },
+            "php.pool_delete" => Self::PhpPoolDelete {
+                version: req_str(params, "version")?,
+                pool_name: req_str(params, "pool_name")?,
+            },
             "webserver.install" => Self::WebServerInstall {
                 engine: req_engine(params)?,
             },
@@ -337,6 +558,44 @@ impl TypedOperation {
                     .map_err(|e| RegistryError::InvalidParameters(e.to_string()))?,
                 }
             }
+            "webserver.enable_server_block" => Self::WebServerEnableServerBlock {
+                name: req_str(params, "name")?,
+            },
+            "webserver.disable_server_block" => Self::WebServerDisableServerBlock {
+                name: req_str(params, "name")?,
+            },
+            "apache.vhost_enable" => Self::ApacheVhostEnable {
+                name: req_str(params, "name")?,
+            },
+            "apache.vhost_disable" => Self::ApacheVhostDisable {
+                name: req_str(params, "name")?,
+            },
+            "apache.vhost_upsert" => Self::ApacheVhostUpsert {
+                name: req_str(params, "name")?,
+                server_name: req_str(params, "server_name")?,
+                listen_port: params
+                    .get("listen_port")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(80) as u16,
+                document_root: req_str(params, "document_root")?,
+                php_fpm_socket: params
+                    .get("php_fpm_socket")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            },
+            "apache.vhost_delete" => Self::ApacheVhostDelete {
+                name: req_str(params, "name")?,
+            },
+            "phpmyadmin.configure" => Self::PhpMyAdminConfigure {
+                webserver: req_engine(params)?,
+                php_version: req_str(params, "php_version")?,
+                bind_mode: req_str(params, "bind_mode")?,
+                domain: params
+                    .get("domain")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            },
+            "phpmyadmin.uninstall" => Self::PhpMyAdminUninstall,
             "database.install_engine" => Self::DatabaseEngineInstall {
                 engine: req_db_engine(params)?,
             },
@@ -522,6 +781,80 @@ impl TypedOperation {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true),
             },
+            "application.config_write" => Self::ApplicationConfigWrite {
+                app_id: ManagedAppId::parse(&req_str(params, "app_id")?)?,
+                content: req_str(params, "content")?,
+            },
+            "application.config_restore" => Self::ApplicationConfigRestore {
+                app_id: ManagedAppId::parse(&req_str(params, "app_id")?)?,
+                backup_name: req_str(params, "backup_name")?,
+            },
+            "application.config_validate" => Self::ApplicationConfigValidate {
+                app_id: ManagedAppId::parse(&req_str(params, "app_id")?)?,
+            },
+            "redis.manage_service" => Self::RedisManageService {
+                action: serde_json::from_value(params.get("action").cloned().ok_or_else(|| {
+                    RegistryError::InvalidParameters("missing field 'action'".into())
+                })?)
+                .map_err(|e| RegistryError::InvalidParameters(e.to_string()))?,
+            },
+            "redis.set_persistence" => Self::RedisSetPersistence {
+                rdb_enabled: params
+                    .get("rdb_enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                rdb_save_rules: params
+                    .get("rdb_save_rules")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                aof_enabled: params
+                    .get("aof_enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                aof_fsync: params
+                    .get("aof_fsync")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("everysec")
+                    .to_string(),
+            },
+            "database.grant_privileges" => Self::DatabaseGrantPrivileges {
+                engine: req_db_engine(params)?,
+                database_name: req_str(params, "database_name")?,
+                username: req_str(params, "username")?,
+                privileges: params
+                    .get("privileges")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.trim().to_uppercase()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            },
+            "database.revoke_privileges" => Self::DatabaseRevokePrivileges {
+                engine: req_db_engine(params)?,
+                database_name: req_str(params, "database_name")?,
+                username: req_str(params, "username")?,
+                privileges: params
+                    .get("privileges")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.trim().to_uppercase()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            },
+            "database.user_set_password" => Self::DatabaseUserSetPassword {
+                engine: req_db_engine(params)?,
+                username: req_str(params, "username")?,
+                password: req_str(params, "password")?,
+            },
             other => return Err(RegistryError::UnknownOperation(other.to_string())),
         };
 
@@ -575,11 +908,124 @@ impl TypedOperation {
                 Ok(())
             }
             Self::PhpReadLogs { version, .. } => validate_php_version(version),
+            Self::PhpPoolUpsert {
+                pool_name,
+                version,
+                user,
+                group,
+                listen_socket,
+                pm_mode,
+                max_children,
+                min_spare_servers,
+                max_spare_servers,
+                ..
+            } => {
+                validate_slug(pool_name, "pool_name")?;
+                validate_php_version(version)?;
+                validate_slug(user, "user")?;
+                validate_slug(group, "group")?;
+                if user == "root" || group == "root" {
+                    return Err(RegistryError::InvalidParameters(
+                        "PHP-FPM pool must not run as root".into(),
+                    ));
+                }
+                if listen_socket.contains("..")
+                    || listen_socket.contains('\0')
+                    || !listen_socket.starts_with("/run/php/")
+                    || !listen_socket.ends_with(".sock")
+                {
+                    return Err(RegistryError::InvalidParameters(
+                        "listen_socket must be a .sock path inside /run/php/".into(),
+                    ));
+                }
+                if !matches!(pm_mode.as_str(), "dynamic" | "static" | "ondemand") {
+                    return Err(RegistryError::InvalidParameters(
+                        "pm_mode must be dynamic, static, or ondemand".into(),
+                    ));
+                }
+                if *max_children == 0
+                    || min_spare_servers > max_spare_servers
+                    || max_spare_servers > max_children
+                {
+                    return Err(RegistryError::InvalidParameters(
+                        "invalid PHP-FPM process manager bounds".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::PhpPoolDelete { version, pool_name } => {
+                validate_php_version(version)?;
+                validate_slug(pool_name, "pool_name")
+            }
             Self::WebServerInstall { .. }
             | Self::WebServerTestConfig { .. }
             | Self::WebServerManageService { .. }
             | Self::DatabaseEngineInstall { .. }
             | Self::DatabaseEngineManageService { .. } => Ok(()),
+            Self::WebServerEnableServerBlock { name }
+            | Self::WebServerDisableServerBlock { name }
+            | Self::ApacheVhostEnable { name }
+            | Self::ApacheVhostDisable { name }
+            | Self::ApacheVhostDelete { name } => validate_slug(name, "name"),
+            Self::ApacheVhostUpsert {
+                name,
+                server_name,
+                listen_port,
+                document_root,
+                ..
+            } => {
+                validate_slug(name, "name")?;
+                if server_name.is_empty()
+                    || server_name.contains('\0')
+                    || server_name.contains('\n')
+                    || server_name.contains(' ')
+                {
+                    return Err(RegistryError::InvalidParameters(
+                        "invalid ServerName".into(),
+                    ));
+                }
+                if *listen_port == 0 {
+                    return Err(RegistryError::InvalidParameters(
+                        "listen_port must be 1..=65535".into(),
+                    ));
+                }
+                if document_root.contains("..")
+                    || document_root.contains('\0')
+                    || !document_root.starts_with("/var/www/")
+                {
+                    return Err(RegistryError::InvalidParameters(
+                        "document_root must be inside /var/www/".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::PhpMyAdminConfigure {
+                php_version,
+                bind_mode,
+                domain,
+                ..
+            } => {
+                validate_php_version(php_version)?;
+                if !matches!(bind_mode.as_str(), "loopback" | "https") {
+                    return Err(RegistryError::InvalidParameters(
+                        "bind_mode must be 'loopback' or 'https'".into(),
+                    ));
+                }
+                if bind_mode == "https" {
+                    let dom = domain.as_deref().unwrap_or("");
+                    if dom.is_empty()
+                        || dom.contains("..")
+                        || dom.contains('\0')
+                        || dom.contains(' ')
+                    {
+                        return Err(RegistryError::InvalidParameters(
+                            "valid domain is required when bind_mode is 'https'".into(),
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            Self::PhpMyAdminUninstall => Ok(()),
             Self::DatabaseCreate { database_name, .. }
             | Self::DatabaseDrop { database_name, .. } => {
                 validate_db_identifier(database_name, "database_name")
@@ -744,6 +1190,105 @@ impl TypedOperation {
                 validate_slug(remote_name, "remote_name")
             }
             Self::SftpConfigureUser { site_slug, .. } => validate_site_slug(site_slug),
+            Self::ApplicationConfigWrite { content, .. } => {
+                if content.len() > 256 * 1024 || content.contains('\0') {
+                    return Err(RegistryError::InvalidParameters(
+                        "config content exceeds 256 KiB or contains NUL bytes".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::ApplicationConfigRestore {
+                app_id,
+                backup_name,
+            } => {
+                let prefix = format!("{}-", app_id.as_str());
+                if backup_name.contains("..")
+                    || backup_name.contains('/')
+                    || backup_name.contains('\\')
+                    || !backup_name.starts_with(&prefix)
+                    || !backup_name.ends_with(".conf")
+                {
+                    return Err(RegistryError::InvalidParameters(
+                        "invalid backup_name for application restore".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::ApplicationConfigValidate { .. } | Self::RedisManageService { .. } => Ok(()),
+            Self::RedisSetPersistence {
+                rdb_save_rules,
+                aof_fsync,
+                ..
+            } => {
+                if !matches!(aof_fsync.as_str(), "always" | "everysec" | "no") {
+                    return Err(RegistryError::InvalidParameters(
+                        "aof_fsync must be 'always', 'everysec', or 'no'".into(),
+                    ));
+                }
+                for rule in rdb_save_rules {
+                    let parts: Vec<&str> = rule.split_whitespace().collect();
+                    if parts.len() != 2
+                        || parts[0].parse::<u64>().is_err()
+                        || parts[1].parse::<u64>().is_err()
+                    {
+                        return Err(RegistryError::InvalidParameters(format!(
+                            "invalid RDB save rule '{rule}'; expected '<seconds> <changes>'"
+                        )));
+                    }
+                }
+                Ok(())
+            }
+            Self::DatabaseGrantPrivileges {
+                database_name,
+                username,
+                privileges,
+                ..
+            }
+            | Self::DatabaseRevokePrivileges {
+                database_name,
+                username,
+                privileges,
+                ..
+            } => {
+                validate_db_identifier(database_name, "database_name")?;
+                validate_db_identifier(username, "username")?;
+                if privileges.is_empty() {
+                    return Err(RegistryError::InvalidParameters(
+                        "privileges must not be empty".into(),
+                    ));
+                }
+                for p in privileges {
+                    if !matches!(
+                        p.as_str(),
+                        "SELECT"
+                            | "INSERT"
+                            | "UPDATE"
+                            | "DELETE"
+                            | "CREATE"
+                            | "DROP"
+                            | "ALTER"
+                            | "INDEX"
+                            | "ALL PRIVILEGES"
+                    ) {
+                        return Err(RegistryError::InvalidParameters(format!(
+                            "disallowed privilege '{p}'"
+                        )));
+                    }
+                }
+                Ok(())
+            }
+            Self::DatabaseUserSetPassword {
+                username, password, ..
+            } => {
+                validate_db_identifier(username, "username")?;
+                if password.len() < 8 {
+                    return Err(RegistryError::InvalidParameters(
+                        "database password must be at least 8 characters".into(),
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -820,6 +1365,16 @@ pub fn validate_db_identifier(value: &str, field: &str) -> Result<(), RegistryEr
     if !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(RegistryError::InvalidParameters(format!(
             "'{field}' may only contain ASCII alphanumeric characters and '_'"
+        )));
+    }
+    if field == "database_name"
+        && matches!(
+            value.to_ascii_lowercase().as_str(),
+            "mysql" | "information_schema" | "performance_schema" | "sys"
+        )
+    {
+        return Err(RegistryError::InvalidParameters(format!(
+            "cannot target protected system schema '{value}'"
         )));
     }
     Ok(())
@@ -972,5 +1527,66 @@ mod tests {
         )
         .expect("valid nginx test");
         assert_eq!(nginx.operation_name(), "webserver.test_config");
+    }
+
+    #[test]
+    fn validates_application_config_operations_and_rejects_traversal() {
+        let valid_write = TypedOperation::parse_and_validate(
+            "application.config_write",
+            &json!({"app_id": "nginx", "content": "events { worker_connections 1024; }"}),
+        )
+        .expect("valid write");
+        assert_eq!(valid_write.operation_name(), "application.config_write");
+
+        assert!(TypedOperation::parse_and_validate(
+            "application.config_write",
+            &json!({"app_id": "../../etc/passwd", "content": "bad"}),
+        )
+        .is_err());
+
+        assert!(TypedOperation::parse_and_validate(
+            "application.config_restore",
+            &json!({"app_id": "nginx", "backup_name": "../shadow.conf"}),
+        )
+        .is_err());
+
+        let redis_svc = TypedOperation::parse_and_validate(
+            "redis.manage_service",
+            &json!({"action": "restart"}),
+        )
+        .expect("valid redis service");
+        assert_eq!(redis_svc.operation_name(), "redis.manage_service");
+
+        assert!(TypedOperation::parse_and_validate(
+            "redis.set_persistence",
+            &json!({"rdb_enabled": true, "rdb_save_rules": ["900 1"], "aof_enabled": true, "aof_fsync": "everysec"}),
+        )
+        .is_ok());
+        assert!(TypedOperation::parse_and_validate(
+            "redis.set_persistence",
+            &json!({"aof_fsync": "invalid; rm -rf /"}),
+        )
+        .is_err());
+
+        assert!(TypedOperation::parse_and_validate(
+            "database.grant_privileges",
+            &json!({"engine": "mariadb", "database_name": "app_db", "username": "app_user", "privileges": ["SELECT", "INSERT"]}),
+        )
+        .is_ok());
+        assert!(TypedOperation::parse_and_validate(
+            "database.grant_privileges",
+            &json!({"engine": "mysql", "database_name": "app_db", "username": "app_user", "privileges": ["SUPER"]}),
+        )
+        .is_err());
+        assert!(TypedOperation::parse_and_validate(
+            "database.drop",
+            &json!({"engine": "mysql", "database_name": "mysql"}),
+        )
+        .is_err());
+        assert!(TypedOperation::parse_and_validate(
+            "database.drop",
+            &json!({"engine": "mariadb", "database_name": "information_schema"}),
+        )
+        .is_err());
     }
 }

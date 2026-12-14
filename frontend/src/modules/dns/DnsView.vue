@@ -35,10 +35,14 @@ const newRecord = ref({ name: "@", record_type: "A", value: "", ttl: 3600 });
 const recordTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "CAA"];
 
 async function loadZones(): Promise<void> {
+  if (!fleet.authToken) {
+    zones.value = [];
+    return;
+  }
   loading.value = true;
   error.value = null;
   try {
-    const data = await controlPlaneApi.listDnsZones();
+    const data = await controlPlaneApi.listDnsZones(fleet.authToken);
     zones.value = data.zones;
     if (!newZone.value.node_id && fleet.nodes.length > 0) {
       newZone.value.node_id = fleet.nodes[0].id;
@@ -52,9 +56,10 @@ async function loadZones(): Promise<void> {
 
 async function selectZone(zone: DnsZone): Promise<void> {
   selectedZone.value = zone;
+  if (!fleet.authToken) return;
   error.value = null;
   try {
-    const data = await controlPlaneApi.listDnsRecords(zone.id);
+    const data = await controlPlaneApi.listDnsRecords(fleet.authToken, zone.id);
     records.value = data.records;
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Failed to load DNS records.";

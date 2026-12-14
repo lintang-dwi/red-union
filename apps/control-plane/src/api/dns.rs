@@ -126,7 +126,11 @@ pub struct DnsRecordsResponse {
     pub records: Vec<DnsRecordItem>,
 }
 
-pub async fn list_zones(State(state): State<AppState>) -> Result<Json<DnsZonesResponse>, ApiError> {
+pub async fn list_zones(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+) -> Result<Json<DnsZonesResponse>, ApiError> {
+    principal.require(Permission::ReadFleet)?;
     let rows = sqlx::query(
         "SELECT id, node_id, zone, primary_ns, admin_email, ttl, sync_status, created_at, updated_at
          FROM dns_zones ORDER BY zone ASC",
@@ -214,8 +218,10 @@ pub async fn create_zone(
 
 pub async fn list_records(
     State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Path(zone_id): Path<String>,
 ) -> Result<Json<DnsRecordsResponse>, ApiError> {
+    principal.require(Permission::ReadFleet)?;
     let rows = sqlx::query(
         "SELECT id, zone_id, name, record_type, value, ttl, created_at
          FROM dns_records WHERE zone_id = ?1 ORDER BY record_type ASC, name ASC",

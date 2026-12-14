@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 import type { PackageManifest } from "@/types/api";
 import PhpManageModal from "./PhpManageModal.vue";
@@ -11,27 +12,44 @@ const actionError = ref<string | null>(null);
 const installedManifestIds = ref<string[]>([]);
 const systemInstalledManifestIds = ref<string[]>([]);
 
+let softwareAbort: AbortController | null = null;
+
 async function loadInstalledSoftware(): Promise<void> {
+  if (!fleet.authToken) {
+    installedManifestIds.value = [];
+    systemInstalledManifestIds.value = [];
+    return;
+  }
+  softwareAbort?.abort();
+  softwareAbort = new AbortController();
   try {
-    const res = await fetch("/api/v1/software/installed");
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      installed_manifests?: string[];
-      system_installed_manifests?: string[];
-    };
-    if (Array.isArray(data.installed_manifests)) {
-      installedManifestIds.value = data.installed_manifests;
-    }
-    if (Array.isArray(data.system_installed_manifests)) {
-      systemInstalledManifestIds.value = data.system_installed_manifests;
-    }
-  } catch {
-    // Ignore transient network errors.
+    const data = await controlPlaneApi.getInstalledSoftware(
+      fleet.authToken,
+      fleet.targetNodeForAction?.id,
+      softwareAbort.signal,
+    );
+    installedManifestIds.value = data.installed_manifests;
+    systemInstalledManifestIds.value = data.system_installed_manifests;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") return;
+    actionError.value =
+      err instanceof Error ? err.message : "Failed to load installed software.";
   }
 }
 
+watch(
+  [() => fleet.authToken, () => fleet.selectedNodeId],
+  () => {
+    void loadInstalledSoftware();
+  },
+);
+
 onMounted(() => {
   void loadInstalledSoftware();
+});
+
+onBeforeUnmount(() => {
+  softwareAbort?.abort();
 });
 const busyManifestId = ref<string | null>(null);
 const activeJobId = ref<string | null>(null);

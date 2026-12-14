@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 
 type ManageTab =
@@ -20,15 +21,18 @@ const installedVersions = ref<string[]>([]);
 const managedVersion = ref<string | null>(null);
 
 async function loadInstalledPhp(): Promise<void> {
+  if (!fleet.authToken) {
+    installedVersions.value = [];
+    return;
+  }
   try {
-    const res = await fetch("/api/v1/software/installed");
-    if (!res.ok) return;
-    const data = (await res.json()) as { installed_php_versions?: string[] };
-    if (Array.isArray(data.installed_php_versions)) {
-      installedVersions.value = data.installed_php_versions;
-    }
-  } catch {
-    // Ignore transient network errors.
+    const data = await controlPlaneApi.getInstalledSoftware(
+      fleet.authToken,
+      fleet.targetNodeForAction?.id,
+    );
+    installedVersions.value = data.installed_php_versions;
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : "Failed to inspect PHP runtimes.";
   }
 }
 const activeTab = ref<ManageTab>("service");

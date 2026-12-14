@@ -49,6 +49,8 @@ impl Role {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Permission {
     ReadFleet,
+    ReadApplications,
+    ManageApplicationConfig,
     DispatchHostingJob,
     ManageEnrollment,
     ManageUsersAndSecurity,
@@ -63,12 +65,16 @@ impl Role {
             (Self::Admin, _) => true,
             (
                 Self::Operator,
-                Permission::ReadFleet | Permission::DispatchHostingJob | Permission::ReadAuditLog,
+                Permission::ReadFleet
+                | Permission::ReadApplications
+                | Permission::ManageApplicationConfig
+                | Permission::DispatchHostingJob
+                | Permission::ReadAuditLog,
             ) => true,
             (Self::Operator, Permission::ManageEnrollment | Permission::ManageUsersAndSecurity) => {
                 false
             }
-            (Self::Viewer, Permission::ReadFleet) => true,
+            (Self::Viewer, Permission::ReadFleet | Permission::ReadApplications) => true,
             (Self::Viewer, _) => false,
         }
     }
@@ -222,6 +228,11 @@ mod tests {
             role: Role::Viewer,
         };
         assert!(viewer.require(Permission::ReadFleet).is_ok());
+        assert!(viewer.require(Permission::ReadApplications).is_ok());
+        assert!(matches!(
+            viewer.require(Permission::ManageApplicationConfig),
+            Err(AuthError::Forbidden)
+        ));
         assert!(matches!(
             viewer.require(Permission::DispatchHostingJob),
             Err(AuthError::Forbidden)
@@ -237,6 +248,9 @@ mod tests {
             role: Role::Operator,
         };
         assert!(operator.require(Permission::DispatchHostingJob).is_ok());
+        assert!(operator
+            .require(Permission::ManageApplicationConfig)
+            .is_ok());
         assert!(matches!(
             operator.require(Permission::ManageUsersAndSecurity),
             Err(AuthError::Forbidden)

@@ -25,18 +25,18 @@ const installedPhpVersions = ref<string[]>([]);
 const phpVersion = ref("none");
 
 onMounted(async () => {
+  if (!fleet.authToken) return;
   try {
-    const res = await fetch("/api/v1/software/installed");
-    if (!res.ok) return;
-    const data = (await res.json()) as { installed_php_versions?: string[] };
-    if (Array.isArray(data.installed_php_versions)) {
-      installedPhpVersions.value = data.installed_php_versions;
-      if (data.installed_php_versions.length > 0) {
-        phpVersion.value = data.installed_php_versions[data.installed_php_versions.length - 1];
-      }
+    const data = await controlPlaneApi.getInstalledSoftware(
+      fleet.authToken,
+      fleet.targetNodeForAction?.id,
+    );
+    installedPhpVersions.value = data.installed_php_versions;
+    if (data.installed_php_versions.length > 0) {
+      phpVersion.value = data.installed_php_versions[data.installed_php_versions.length - 1];
     }
   } catch {
-    // Ignore transient network errors.
+    // Leave default PHP version selector when inspection is unavailable.
   }
 });
 const feedback = ref<string | null>(null);

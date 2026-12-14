@@ -31,6 +31,9 @@ pub enum ApiError {
     Unauthorized(String),
     Forbidden(String),
     NotFound(String),
+    Conflict(String),
+    NodeUnavailable(String),
+    ApplicationUnavailable(String),
     TooManyRequests(String),
 }
 
@@ -43,6 +46,11 @@ impl From<DatabaseError> for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
+        if let sqlx::Error::Database(ref db_err) = err {
+            if db_err.message().contains("UNIQUE constraint failed") {
+                return Self::Conflict("A conflicting record already exists.".to_string());
+            }
+        }
         tracing::error!(error = %err, "sqlx operation failed");
         Self::Internal("A persistence error occurred while processing the request.".to_string())
     }
@@ -108,6 +116,15 @@ impl IntoResponse for ApiError {
             Self::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, "unauthorized", msg),
             Self::Forbidden(msg) => (StatusCode::FORBIDDEN, "forbidden", msg),
             Self::NotFound(msg) => (StatusCode::NOT_FOUND, "not_found", msg),
+            Self::Conflict(msg) => (StatusCode::CONFLICT, "conflict", msg),
+            Self::NodeUnavailable(msg) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "node_unavailable", msg)
+            }
+            Self::ApplicationUnavailable(msg) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "application_unavailable",
+                msg,
+            ),
             Self::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited", msg),
         };
 

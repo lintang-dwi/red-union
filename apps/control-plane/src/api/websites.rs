@@ -63,7 +63,9 @@ pub struct IssueSslRequest {
 /// `GET /api/v1/websites` — Lists website inventory across Master and Agent nodes.
 pub async fn list_websites(
     State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
 ) -> Result<Json<WebsitesListResponse>, ApiError> {
+    principal.require(Permission::ReadFleet)?;
     let rows = sqlx::query(
         "SELECT id, node_id, domain, site_slug, linux_user, document_root, webserver, php_version, fpm_socket, ssl_enabled, status, created_at
          FROM websites

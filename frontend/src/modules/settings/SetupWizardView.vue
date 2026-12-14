@@ -12,24 +12,7 @@ async function submitSetup(): Promise<void> {
   errorMsg.value = null;
   busy.value = true;
   try {
-    const res = await fetch("/api/v1/setup/initialize", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username: username.value.trim(),
-        password: password.value,
-      }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(body.error?.message ?? "Setup failed.");
-    }
-    const data = (await res.json()) as { token: string; user: typeof fleet.currentUser };
-    fleet.authToken = data.token;
-    fleet.currentUser = data.user;
-    fleet.needsSetup = false;
-    window.localStorage.setItem("red_union_session_token", data.token);
-    await fleet.refreshAll();
+    await fleet.initializeSetup(username.value.trim(), password.value);
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : "Failed to initialize Red Union.";
   } finally {
