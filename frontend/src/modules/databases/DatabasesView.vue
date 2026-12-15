@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import RuAlert from "@/components/ui/RuAlert.vue";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
@@ -143,15 +145,13 @@ function submitPrivileges(action: "grant" | "revoke"): void {
 
 <template>
   <section class="ru-page">
-    <header>
-      <h1 class="ru-page-title">Databases</h1>
-      <p class="ru-page-subtitle">
-        Node-local MySQL and MariaDB administration. Customer database data remains on the target hosting node.
-      </p>
-    </header>
+    <RuPageHeader
+      title="Databases"
+      subtitle="Node-local MySQL and MariaDB administration. Customer database data remains on the target hosting node."
+    />
 
-    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
-    <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
+    <RuAlert variant="success" :message="feedback" />
+    <RuAlert variant="error" :message="errorMsg" />
 
     <div class="ru-surface ru-card">
       <div class="ru-card__row">

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import RuAlert from "@/components/ui/RuAlert.vue";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
@@ -64,12 +66,10 @@ async function runWebAction(
 
 <template>
   <section class="ru-page">
-    <header>
-      <h1 class="ru-page-title">Web Servers</h1>
-      <p class="ru-page-subtitle">
-        Manage Nginx (MVP) and Apache adapters. Reloads automatically validate configuration first and preserve the last known-good config on failure.
-      </p>
-    </header>
+    <RuPageHeader
+      title="Web Servers"
+      subtitle="Manage Nginx (MVP) and Apache adapters. Reloads automatically validate configuration first and preserve the last known-good config on failure."
+    />
 
     <div v-if="feedback" class="ru-surface ru-feedback" role="status">
       <span v-if="isLiveJobRunning" class="ru-spinner" aria-hidden="true" />
@@ -78,7 +78,7 @@ async function runWebAction(
         <template v-if="activeJob"> — Status: <strong>{{ activeJob.state }}</strong></template>
       </span>
     </div>
-    <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
+    <RuAlert variant="error" :message="errorMsg" />
 
     <div class="ru-table-wrap">
       <table class="ru-table">

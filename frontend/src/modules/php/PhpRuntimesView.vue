@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import RuAlert from "@/components/ui/RuAlert.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 
@@ -239,8 +240,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKeydown));
       </div>
     </header>
 
-    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
-    <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
+    <RuAlert variant="success" :message="feedback" />
+    <RuAlert variant="error" :message="errorMsg" />
 
     <div v-if="installedVersions.length === 0" class="ru-state-box">
       <p class="ru-state-box__title">No PHP runtimes installed</p>
