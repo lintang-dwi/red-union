@@ -237,7 +237,8 @@ mod tests {
 
         assert!(verify_php_fpm_listener("/run/php/../etc/passwd.sock").is_err());
         assert!(verify_php_fpm_listener("/tmp/evil.sock").is_err());
-        let ok = verify_php_fpm_listener("/run/php/php8.3-fpm.sock").expect("valid path");
+        let ok =
+            verify_php_fpm_listener("/run/php/php0.0-nonexistent-test.sock").expect("valid path");
         assert!(ok.path_valid);
         assert!(!ok.socket_exists);
     }

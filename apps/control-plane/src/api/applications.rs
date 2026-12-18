@@ -1164,3 +1164,407 @@ pub async fn get_db_server_status(
 
     Ok(Json(resp))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct RedisKeysQuery {
+    pub db: Option<u8>,
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RedisKeyEntry {
+    pub key: String,
+    pub value: String,
+    #[serde(rename = "type")]
+    pub key_type: String,
+    pub ttl: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RedisKeysResponse {
+    pub db: u8,
+    pub keys: Vec<RedisKeyEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetRedisKeyRequest {
+    pub db: Option<u8>,
+    pub key: String,
+    pub value: String,
+    pub ttl: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteRedisKeyQuery {
+    pub db: Option<u8>,
+    pub key: String,
+}
+
+/// `GET /api/v1/redis/keys` — Lists keys in a Redis logical DB (`0..=15`) via `redis-cli`.
+pub async fn list_redis_keys(
+    Query(query): Query<RedisKeysQuery>,
+) -> Result<Json<RedisKeysResponse>, ApiError> {
+    let db = query.db.unwrap_or(0).min(15);
+    let db_str = db.to_string();
+    let filter = query.q.as_deref().unwrap_or("").trim().to_lowercase();
+
+    let output = tokio::process::Command::new("redis-cli")
+        .args(["-n", &db_str, "--scan", "--count", "100"])
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("redis-cli failed: {e}")))?;
+
+    if !output.status.success() {
+        return Ok(Json(RedisKeysResponse {
+            db,
+            keys: Vec::new(),
+        }));
+    }
+
+    let mut keys = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines().take(100) {
+        let key = line.trim().to_string();
+        if key.is_empty() || (!filter.is_empty() && !key.to_lowercase().contains(&filter)) {
+            continue;
+        }
+        let val_out = tokio::process::Command::new("redis-cli")
+            .args(["-n", &db_str, "GET", &key])
+            .output()
+            .await
+            .ok();
+        let value = val_out
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let ttl_out = tokio::process::Command::new("redis-cli")
+            .args(["-n", &db_str, "TTL", &key])
+            .output()
+            .await
+            .ok();
+        let ttl = ttl_out
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+            })
+            .unwrap_or(-1);
+
+        keys.push(RedisKeyEntry {
+            key,
+            value,
+            key_type: "string".to_string(),
+            ttl,
+        });
+    }
+
+    Ok(Json(RedisKeysResponse { db, keys }))
+}
+
+/// `POST /api/v1/redis/keys` — Sets a Redis key in a logical DB (`0..=15`).
+pub async fn set_redis_key(
+    Json(req): Json<SetRedisKeyRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let db = req.db.unwrap_or(0).min(15).to_string();
+    let key = req.key.trim();
+    if key.is_empty() {
+        return Err(ApiError::BadRequest("key must not be empty".to_string()));
+    }
+    let mut args = vec![
+        "-n".to_string(),
+        db,
+        "SET".to_string(),
+        key.to_string(),
+        req.value,
+    ];
+    if let Some(ttl) = req.ttl {
+        if ttl > 0 {
+            args.push("EX".to_string());
+            args.push(ttl.to_string());
+        }
+    }
+    let output = tokio::process::Command::new("redis-cli")
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("redis-cli SET failed: {e}")))?;
+
+    if !output.status.success() {
+        return Err(ApiError::Internal(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// `DELETE /api/v1/redis/keys` — Deletes a Redis key from a logical DB (`0..=15`).
+pub async fn delete_redis_key(
+    Query(query): Query<DeleteRedisKeyQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let db = query.db.unwrap_or(0).min(15).to_string();
+    let output = tokio::process::Command::new("redis-cli")
+        .args(["-n", &db, "DEL", query.key.trim()])
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("redis-cli DEL failed: {e}")))?;
+
+    if !output.status.success() {
+        return Err(ApiError::Internal(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WebsiteVhostQuery {
+    pub engine: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WebsiteVhostResponse {
+    pub slug: String,
+    pub engine: String,
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveWebsiteVhostRequest {
+    pub engine: String,
+    pub content: String,
+}
+
+fn validate_vhost_slug_and_engine(
+    slug: &str,
+    engine: &str,
+) -> Result<(&'static str, String), ApiError> {
+    if slug.is_empty()
+        || !slug
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(ApiError::BadRequest("invalid site slug".to_string()));
+    }
+    let dir = match engine {
+        "nginx" => "nginx",
+        "apache" => "apache",
+        "rewrite" => "rewrite",
+        _ => return Err(ApiError::BadRequest("invalid vhost engine".to_string())),
+    };
+    Ok((dir, format!("/opt/red-union/vhost/{dir}/{slug}.conf")))
+}
+
+async fn resolve_canonical_vhost_path(
+    db: &sqlx::SqlitePool,
+    slug: &str,
+    engine: &str,
+) -> Result<(String, bool), ApiError> {
+    let (_, fallback_path) = validate_vhost_slug_and_engine(slug, engine)?;
+    if engine != "nginx" {
+        return Ok((fallback_path, false));
+    }
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT domain, status FROM websites WHERE site_slug = ?1 LIMIT 1")
+            .bind(slug)
+            .fetch_optional(db)
+            .await
+            .map_err(|e| ApiError::Internal(format!("failed to query website: {e}")))?;
+
+    let Some((domain, status)) = row else {
+        return Err(ApiError::NotFound(format!("website '{slug}' not found")));
+    };
+    if status == "suspended" {
+        Ok((
+            format!("/opt/red-union/vhost/nginx/{domain}.conf.suspended"),
+            true,
+        ))
+    } else {
+        Ok((format!("/etc/nginx/sites-enabled/{domain}.conf"), false))
+    }
+}
+
+/// `GET /api/v1/websites/{slug}/vhost?engine=nginx|apache|rewrite`
+pub async fn get_website_vhost(
+    _auth: crate::api::auth::AuthUser,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(query): Query<WebsiteVhostQuery>,
+) -> Result<Json<WebsiteVhostResponse>, ApiError> {
+    let engine = query.engine.as_deref().unwrap_or("nginx");
+    let (path, _) = resolve_canonical_vhost_path(&state.db, &slug, engine).await?;
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .unwrap_or_else(|_| String::new());
+    Ok(Json(WebsiteVhostResponse {
+        slug,
+        engine: engine.to_string(),
+        path,
+        content,
+    }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct VhostSaveResponse {
+    pub slug: String,
+    pub valid: bool,
+    pub output: String,
+}
+
+/// `PUT /api/v1/websites/{slug}/vhost`
+pub async fn save_website_vhost(
+    _auth: crate::api::auth::AuthUser,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Json(req): Json<SaveWebsiteVhostRequest>,
+) -> Result<Json<VhostSaveResponse>, ApiError> {
+    let (path, is_suspended) = resolve_canonical_vhost_path(&state.db, &slug, &req.engine).await?;
+    let existing = tokio::fs::read_to_string(&path).await.ok();
+    let tmp_path = format!("{path}.ru-tmp");
+    tokio::fs::write(&tmp_path, &req.content)
+        .await
+        .map_err(|e| ApiError::Internal(format!("failed to write temp vhost: {e}")))?;
+    tokio::fs::rename(&tmp_path, &path)
+        .await
+        .map_err(|e| ApiError::Internal(format!("failed to apply vhost: {e}")))?;
+
+    let (valid, output) = match req.engine.as_str() {
+        "nginx" => {
+            let out = tokio::process::Command::new("nginx")
+                .args(["-t"])
+                .output()
+                .await
+                .map_err(|e| ApiError::Internal(format!("nginx -t failed: {e}")))?;
+            let ok = out.status.success();
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if ok && !is_suspended {
+                let _ = tokio::process::Command::new("systemctl")
+                    .args(["reload", "nginx"])
+                    .output()
+                    .await;
+            }
+            (ok, msg)
+        }
+        "apache" => {
+            let out = tokio::process::Command::new("apache2ctl")
+                .args(["configtest"])
+                .output()
+                .await
+                .map_err(|e| ApiError::Internal(format!("apache2ctl configtest failed: {e}")))?;
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            )
+        }
+        _ => (true, "Rewrite rules saved".to_string()),
+    };
+
+    if !valid {
+        if let Some(prev) = existing {
+            let _ = tokio::fs::write(&path, prev).await;
+        }
+        return Err(ApiError::BadRequest(format!(
+            "vhost validation failed (rolled back): {output}"
+        )));
+    }
+
+    Ok(Json(VhostSaveResponse {
+        slug,
+        valid,
+        output,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WebsiteLogsQuery {
+    #[serde(rename = "type")]
+    pub log_type: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WebsiteLogsResponse {
+    pub slug: String,
+    pub log_type: String,
+    pub lines: Vec<String>,
+    pub returned_count: usize,
+    pub truncated: bool,
+}
+
+fn redact_log_line(line: &str) -> String {
+    let mut out = line.to_string();
+    if let Some(idx) = out.to_lowercase().find("bearer ") {
+        out.replace_range(idx + 7.., "[REDACTED]");
+    }
+    if let Some(idx) = out.to_lowercase().find("password=") {
+        out.replace_range(idx + 9.., "[REDACTED]");
+    }
+    out
+}
+
+/// `GET /api/v1/websites/{slug}/logs?type=access|error&limit=100`
+pub async fn get_website_logs(
+    _auth: crate::api::auth::AuthUser,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(query): Query<WebsiteLogsQuery>,
+) -> Result<Json<WebsiteLogsResponse>, ApiError> {
+    if slug.is_empty()
+        || !slug
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(ApiError::BadRequest("invalid site slug".to_string()));
+    }
+
+    let exists: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM websites WHERE site_slug = ?1 LIMIT 1")
+            .bind(&slug)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| ApiError::Internal(format!("failed to query website: {e}")))?;
+    if exists.is_none() {
+        return Err(ApiError::NotFound(format!("website '{slug}' not found")));
+    }
+
+    let log_type = match query.log_type.as_deref().unwrap_or("access") {
+        "access" => "access",
+        "error" => "error",
+        other => {
+            return Err(ApiError::BadRequest(format!(
+                "invalid log type '{other}' (allowed: access, error)"
+            )));
+        }
+    };
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let path = format!("/var/www/red-union/{slug}/logs/{log_type}.log");
+
+    let limit_arg = (limit + 1).to_string();
+    let output = tokio::process::Command::new("tail")
+        .args(["-n", &limit_arg, &path])
+        .output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("failed to read website log: {e}")))?;
+
+    let mut lines: Vec<String> = if output.status.success() {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(redact_log_line)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let truncated = lines.len() > limit;
+    if truncated {
+        lines.truncate(limit);
+    }
+    let returned_count = lines.len();
+
+    Ok(Json(WebsiteLogsResponse {
+        slug,
+        log_type: log_type.to_string(),
+        lines,
+        returned_count,
+        truncated,
+    }))
+}

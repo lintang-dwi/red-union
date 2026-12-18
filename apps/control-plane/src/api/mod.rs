@@ -59,6 +59,17 @@ pub fn v1_router() -> Router<AppState> {
         )
         .route("/applications", get(applications::list_applications))
         .route(
+            "/redis/keys",
+            get(applications::list_redis_keys)
+                .post(applications::set_redis_key)
+                .delete(applications::delete_redis_key),
+        )
+        .route(
+            "/websites/{slug}/vhost",
+            get(applications::get_website_vhost).put(applications::save_website_vhost),
+        )
+        .route("/websites/{slug}/logs", get(applications::get_website_logs))
+        .route(
             "/applications/redis-server/info",
             get(applications::get_redis_info),
         )

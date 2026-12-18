@@ -85,6 +85,10 @@ pub async fn install_php_extension(
     validate_php_version(version)?;
     validate_slug(extension, "extension")?;
 
+    if extension == "ioncube" {
+        return install_ioncube_loader(runner, version).await;
+    }
+
     let pkg = format!("php{version}-{extension}");
     let spec = CommandSpec {
         binary: AllowedBinary::AptGet,
@@ -97,6 +101,91 @@ pub async fn install_php_extension(
         timeout: Duration::from_secs(180),
     };
     run_checked(runner, &spec).await
+}
+
+async fn install_ioncube_loader(
+    runner: &dyn CommandRunner,
+    version: &str,
+) -> Result<CommandOutput, PhpError> {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        _ => "x86-64",
+    };
+    let url =
+        format!("https://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_{arch}.tar.gz");
+    let tmp_tar = "/tmp/red-union-ioncube.tar.gz";
+    let dest_dir = "/opt/red-union/php/ioncube";
+
+    let dl = tokio::process::Command::new("curl")
+        .args(["-fsSL", "-o", tmp_tar, &url])
+        .output()
+        .await
+        .map_err(|e| PhpError::CommandFailed {
+            exit_code: -1,
+            stderr: format!("failed to download ionCube loader: {e}"),
+        })?;
+    if !dl.status.success() {
+        return Err(PhpError::CommandFailed {
+            exit_code: dl.status.code().unwrap_or(-1),
+            stderr: format!(
+                "ionCube download failed: {}",
+                String::from_utf8_lossy(&dl.stderr)
+            ),
+        });
+    }
+
+    tokio::fs::create_dir_all(dest_dir)
+        .await
+        .map_err(|e| PhpError::CommandFailed {
+            exit_code: -1,
+            stderr: format!("failed to create {dest_dir}: {e}"),
+        })?;
+
+    let member = format!("ioncube/ioncube_loader_lin_{version}.so");
+    let extract = tokio::process::Command::new("tar")
+        .args([
+            "-xzf",
+            tmp_tar,
+            "-C",
+            dest_dir,
+            "--strip-components=1",
+            &member,
+        ])
+        .output()
+        .await
+        .map_err(|e| PhpError::CommandFailed {
+            exit_code: -1,
+            stderr: format!("failed to extract ionCube loader: {e}"),
+        })?;
+    let _ = tokio::fs::remove_file(tmp_tar).await;
+    if !extract.status.success() {
+        return Err(PhpError::CommandFailed {
+            exit_code: extract.status.code().unwrap_or(-1),
+            stderr: format!(
+                "ionCube extract failed for PHP {version}: {}",
+                String::from_utf8_lossy(&extract.stderr)
+            ),
+        });
+    }
+
+    let so_path = format!("{dest_dir}/ioncube_loader_lin_{version}.so");
+    let ini_content = format!("zend_extension={so_path}\n");
+    for conf_dir in [
+        format!("/etc/php/{version}/fpm/conf.d"),
+        format!("/etc/php/{version}/cli/conf.d"),
+    ] {
+        if tokio::fs::try_exists(&conf_dir).await.unwrap_or(false) {
+            let ini_path = format!("{conf_dir}/00-ioncube.ini");
+            tokio::fs::write(&ini_path, &ini_content)
+                .await
+                .map_err(|e| PhpError::CommandFailed {
+                    exit_code: -1,
+                    stderr: format!("failed to write {ini_path}: {e}"),
+                })?;
+        }
+    }
+
+    manage_php_fpm_service(runner, version, ServiceAction::Reload).await
 }
 
 /// Manages an independent `php{version}-fpm` `systemd` unit.

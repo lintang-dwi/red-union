@@ -72,6 +72,7 @@ watch(sessionMode, (mode) => {
 
 const knownExtensions = [
   { name: "opcache", type: "cache", desc: "Speeds up PHP execution via bytecode caching" },
+  { name: "ioncube", type: "loader", desc: "ionCube Loader for encoded PHP files" },
   { name: "redis", type: "cache", desc: "PHP extension for Redis key-value store" },
   { name: "memcached", type: "buffer", desc: "PHP extension for Memcached" },
   { name: "imagick", type: "graphics", desc: "ImageMagick image processing" },

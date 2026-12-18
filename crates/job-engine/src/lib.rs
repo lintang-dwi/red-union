@@ -28,11 +28,10 @@ use red_union_php_manager::{
     read_php_fpm_logs, update_php_ini, write_pool_config, PhpFpmPoolConfig,
 };
 use red_union_provisioning::{
-    apply_site_config, apply_site_quota, auth_dir_from_env, configure_sftp_user,
-    create_site_backup, deploy_git_repository, health_check_website, issue_ssl_certificate,
-    provision_website, remove_cron_job, remove_website_configs, renew_ssl_certificate,
-    restore_site_backup, sync_backup_offsite, upsert_cron_job, ProvisioningError,
-    ProvisioningRoots, SiteIsolationSpec,
+    apply_site_quota, configure_sftp_user, create_site_backup, deploy_git_repository,
+    health_check_website, issue_ssl_certificate, provision_website, remove_cron_job,
+    remove_website_configs, renew_ssl_certificate, restore_site_backup, sync_backup_offsite,
+    upsert_cron_job, ProvisioningError, ProvisioningRoots, SiteIsolationSpec,
 };
 use red_union_system_adapter::{
     restore_backup, write_with_backup, OsReleaseInfo, SystemAdapterError,
@@ -451,30 +450,56 @@ pub async fn execute_typed_operation(
                 output: None,
             })
         }
-        TypedOperation::WebsiteSuspend { domain, site_slug } => Ok(OperationExecutionResult {
-            summary: format!(
-                "suspended website {domain} ({site_slug}); docroot, database, and SSL preserved"
-            ),
-            output: None,
-        }),
-        TypedOperation::WebsiteUnsuspend { domain, site_slug } => Ok(OperationExecutionResult {
-            summary: format!("unsuspended website {domain} ({site_slug})"),
-            output: None,
-        }),
+        TypedOperation::WebsiteSuspend { domain, site_slug } => {
+            let summary =
+                suspend_website_vhost(runner, Path::new("/etc/nginx/sites-enabled"), site_slug)
+                    .await?;
+            Ok(OperationExecutionResult {
+                summary: format!("{summary} for {domain}"),
+                output: None,
+            })
+        }
+        TypedOperation::WebsiteUnsuspend { domain, site_slug } => {
+            let summary =
+                unsuspend_website_vhost(runner, Path::new("/etc/nginx/sites-enabled"), site_slug)
+                    .await?;
+            Ok(OperationExecutionResult {
+                summary: format!("{summary} for {domain}"),
+                output: None,
+            })
+        }
         TypedOperation::WebsiteAliasAdd {
             site_slug,
             alias_domain,
-        } => Ok(OperationExecutionResult {
-            summary: format!("added domain alias {alias_domain} to site {site_slug}"),
-            output: None,
-        }),
+        } => {
+            let summary = add_website_alias(
+                runner,
+                Path::new("/etc/nginx/sites-enabled"),
+                site_slug,
+                alias_domain,
+            )
+            .await?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
         TypedOperation::WebsiteAliasRemove {
             site_slug,
             alias_domain,
-        } => Ok(OperationExecutionResult {
-            summary: format!("removed domain alias {alias_domain} from site {site_slug}"),
-            output: None,
-        }),
+        } => {
+            let summary = remove_website_alias(
+                runner,
+                Path::new("/etc/nginx/sites-enabled"),
+                site_slug,
+                alias_domain,
+            )
+            .await?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
         TypedOperation::WebsiteIssueSsl {
             domain,
             domains,

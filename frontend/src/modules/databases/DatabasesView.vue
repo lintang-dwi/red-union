@@ -1,17 +1,109 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import RuAlert from "@/components/ui/RuAlert.vue";
-import RuPageHeader from "@/components/ui/RuPageHeader.vue";
+import { computed, ref } from "vue";
 import { useFleetStore } from "@/stores/fleet";
 
+type DbTab = "mysql" | "mariadb" | "redis" | "postgresql";
+
 const fleet = useFleetStore();
-const engine = ref<"mariadb" | "mysql" | "postgresql">("mariadb");
+const locationHost = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+const activeTab = ref<DbTab>("mysql");
+const searchQuery = ref("");
+const showAddModal = ref(false);
+
 const dbName = ref("");
 const dbUsername = ref("");
 const dbPassword = ref("");
 const dbHost = ref("localhost");
+const dbNote = ref("");
+const redisKeyInput = ref("");
+const redisValueInput = ref("");
+const redisTtlInput = ref<number | null>(null);
 const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
+
+const dbTabs: Array<{ id: DbTab; label: string }> = [
+  { id: "mysql", label: "MySQL" },
+  { id: "mariadb", label: "MariaDB" },
+  { id: "redis", label: "Redis" },
+  { id: "postgresql", label: "PgSQL" },
+];
+
+const redisDbIndex = ref(0);
+const redisKeys = ref<Array<{ key: string; value: string; type: string; ttl: number }>>([]);
+
+async function loadRedisKeys(): Promise<void> {
+  try {
+    const res = await fetch(
+      `/api/v1/redis/keys?db=${redisDbIndex.value}&q=${encodeURIComponent(searchQuery.value)}`,
+    );
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      keys?: Array<{ key: string; value: string; type: string; ttl: number }>;
+    };
+    redisKeys.value = data.keys ?? [];
+  } catch {
+    // Ignore transient errors.
+  }
+}
+
+async function submitAddRedisKey(): Promise<void> {
+  const key = redisKeyInput.value.trim();
+  if (!key) {
+    errorMsg.value = "Key is required.";
+    return;
+  }
+  feedback.value = null;
+  errorMsg.value = null;
+  try {
+    const res = await fetch("/api/v1/redis/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        db: redisDbIndex.value,
+        key,
+        value: redisValueInput.value,
+        ttl: redisTtlInput.value && redisTtlInput.value > 0 ? redisTtlInput.value : null,
+      }),
+    });
+    if (!res.ok) {
+      errorMsg.value = "Failed to add Redis key.";
+      return;
+    }
+    redisKeyInput.value = "";
+    redisValueInput.value = "";
+    redisTtlInput.value = null;
+    showAddModal.value = false;
+    feedback.value = `Saved key '${key}' in DB${redisDbIndex.value}.`;
+    void loadRedisKeys();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : "Failed to add Redis key.";
+  }
+}
+
+async function deleteRedisKey(key: string): Promise<void> {
+  await fetch(
+    `/api/v1/redis/keys?db=${redisDbIndex.value}&key=${encodeURIComponent(key)}`,
+    { method: "DELETE" },
+  );
+  void loadRedisKeys();
+}
+
+const dbRecords = ref<
+  Array<{ name: string; username: string; engine: DbTab; location: string; note: string }>
+>([]);
+
+const filteredDatabases = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return dbRecords.value.filter((d) => {
+    if (d.engine !== activeTab.value) return false;
+    if (!q) return true;
+    return (
+      d.name.toLowerCase().includes(q) ||
+      d.username.toLowerCase().includes(q) ||
+      d.note.toLowerCase().includes(q)
+    );
+  });
+});
 
 async function dispatchDb(
   operation: string,
@@ -36,268 +128,252 @@ async function dispatchDb(
   }
 }
 
-function submitCreateDatabase(): void {
-  if (!dbName.value.trim()) {
-    errorMsg.value = "Enter a database name.";
-    return;
-  }
-  void dispatchDb("database.create", {
-    engine: engine.value,
-    database_name: dbName.value.trim(),
-  });
-}
-
-function submitCreateUser(): void {
-  if (!dbUsername.value.trim() || dbPassword.value.length < 8) {
-    errorMsg.value = "Enter a username and a password of at least 8 characters.";
-    return;
-  }
-  void dispatchDb("database.user_create", {
-    engine: engine.value,
-    username: dbUsername.value.trim(),
-    host: dbHost.value.trim() || "localhost",
-    password: dbPassword.value,
-    database_name: dbName.value.trim() || null,
-  });
-  dbPassword.value = "";
-}
-
-function submitDropDatabase(): void {
+async function submitCreateDatabase(): Promise<void> {
   const name = dbName.value.trim();
-  if (!name) return;
-  if (!window.confirm(`Drop database '${name}'?`)) return;
-  void dispatchDb("database.drop", { engine: engine.value, database_name: name });
-}
-
-const ALLOWED_PRIVILEGES = [
-  "SELECT",
-  "INSERT",
-  "UPDATE",
-  "DELETE",
-  "CREATE",
-  "DROP",
-  "ALTER",
-  "INDEX",
-  "ALL PRIVILEGES",
-] as const;
-
-const newPassword = ref("");
-const privDatabase = ref("");
-const selectedPrivileges = ref<string[]>(["SELECT", "INSERT", "UPDATE", "DELETE"]);
-const pmaWebserver = ref<"nginx" | "apache">("nginx");
-const pmaPhpVersion = ref("8.3");
-const pmaBindMode = ref<"loopback" | "https">("loopback");
-const pmaDomain = ref("");
-
-function submitInstallPhpMyAdmin(): void {
-  void dispatchDb("package.install", { manifest_id: "phpmyadmin" });
-}
-
-function submitConfigurePhpMyAdmin(): void {
-  if (pmaBindMode.value === "https" && !pmaDomain.value.trim()) {
-    errorMsg.value = "Enter an HTTPS domain when bind mode is 'https'.";
+  if (!name) {
+    errorMsg.value = "Database name is required.";
     return;
   }
-  void dispatchDb("phpmyadmin.configure", {
-    webserver: pmaWebserver.value,
-    php_version: pmaPhpVersion.value,
-    bind_mode: pmaBindMode.value,
-    domain: pmaBindMode.value === "https" ? pmaDomain.value.trim() : null,
+  const engineParam = activeTab.value === "mariadb" ? "mariadb" : "mysql";
+  await dispatchDb("database.create", {
+    engine: engineParam,
+    database_name: name,
   });
-}
-
-function submitUninstallPhpMyAdmin(): void {
-  if (!window.confirm("Uninstall Red Union phpMyAdmin configuration? User databases will not be deleted.")) {
-    return;
+  if (dbUsername.value.trim() && dbPassword.value) {
+    await dispatchDb("database.user_create", {
+      engine: engineParam,
+      username: dbUsername.value.trim(),
+      password: dbPassword.value,
+      host: dbHost.value.trim() || "localhost",
+      database_name: name,
+    });
   }
-  void dispatchDb("phpmyadmin.uninstall", {});
-}
-
-function submitSetPassword(): void {
-  if (!dbUsername.value.trim() || newPassword.value.length < 8) {
-    errorMsg.value = "Enter a username and a new password of at least 8 characters.";
-    return;
+  if (!errorMsg.value) {
+    dbRecords.value.push({
+      name,
+      username: dbUsername.value.trim() || name,
+      engine: activeTab.value,
+      location: dbHost.value.trim() || "localhost",
+      note: dbNote.value.trim(),
+    });
+    dbName.value = "";
+    dbUsername.value = "";
+    dbPassword.value = "";
+    dbNote.value = "";
+    showAddModal.value = false;
   }
-  void dispatchDb("database.user_set_password", {
-    engine: engine.value,
-    username: dbUsername.value.trim(),
-    host: dbHost.value.trim() || "localhost",
-    password: newPassword.value,
-  });
-  newPassword.value = "";
-}
-
-function submitPrivileges(action: "grant" | "revoke"): void {
-  if (!dbUsername.value.trim() || !privDatabase.value.trim() || selectedPrivileges.value.length === 0) {
-    errorMsg.value = "Enter a username, target database, and select at least one privilege.";
-    return;
-  }
-  const op = action === "grant" ? "database.grant_privileges" : "database.revoke_privileges";
-  void dispatchDb(op, {
-    engine: engine.value,
-    username: dbUsername.value.trim(),
-    host: dbHost.value.trim() || "localhost",
-    database_name: privDatabase.value.trim(),
-    privileges: selectedPrivileges.value,
-  });
 }
 </script>
 
 <template>
   <section class="ru-page">
-    <RuPageHeader
-      title="Databases"
-      subtitle="Node-local MySQL and MariaDB administration. Customer database data remains on the target hosting node."
-    />
+    <nav class="ru-project-tabs" aria-label="Database engines">
+      <button
+        v-for="tab in dbTabs"
+        :key="tab.id"
+        type="button"
+        class="ru-project-tab"
+        :class="{ 'ru-project-tab--active': activeTab === tab.id }"
+        @click="activeTab = tab.id"
+      >
+        {{ tab.label }}
+      </button>
+    </nav>
 
-    <RuAlert variant="success" :message="feedback" />
-    <RuAlert variant="error" :message="errorMsg" />
-
-    <div class="ru-surface ru-card">
-      <div class="ru-card__row">
-        <label for="db-engine-select" class="ru-eyebrow">Database Engine</label>
-        <select id="db-engine-select" v-model="engine" class="ru-input">
-          <option value="mariadb">MariaDB</option>
-          <option value="mysql">MySQL</option>
-          <option value="postgresql">PostgreSQL</option>
-        </select>
+    <div class="ru-toolbar">
+      <div class="ru-row-actions">
         <button
+          v-if="activeTab !== 'redis'"
           type="button"
           class="ru-btn ru-btn--primary"
-          @click="dispatchDb('database.install_engine', { engine })"
+          @click="showAddModal = true"
         >
-          Install Engine
+          + Add DB
         </button>
         <button
+          v-else
           type="button"
-          class="ru-btn ru-btn--secondary"
-          @click="dispatchDb('database.manage_service', { engine, action: 'restart' })"
+          class="ru-btn ru-btn--primary"
+          @click="showAddModal = true"
         >
-          Restart Service
+          + Add Key
         </button>
+        <button type="button" class="ru-btn ru-btn--secondary" @click="fleet.refreshAll()">
+          {{ activeTab === "redis" ? "Refresh" : "Sync all" }}
+        </button>
+        <a
+          v-if="activeTab === 'mysql' || activeTab === 'mariadb'"
+          :href="`http://${locationHost}:8088`"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="ru-btn ru-btn--secondary"
+        >
+          phpMyAdmin
+        </a>
+      </div>
+
+      <div class="ru-row-actions">
+        <input
+          v-model="searchQuery"
+          type="text"
+          class="ru-input"
+          :placeholder="activeTab === 'redis' ? 'Search key' : 'Database search'"
+        />
       </div>
     </div>
 
-    <div class="ru-forms-grid">
-      <form class="ru-surface ru-card" @submit.prevent="submitCreateDatabase">
-        <h2 class="ru-section-title">Create Local Database</h2>
-        <input
-          v-model="dbName"
-          type="text"
-          class="ru-input"
-          placeholder="Database name (alphanumeric + underscore)"
-        />
-        <div class="ru-card__row">
-          <button type="submit" class="ru-btn ru-btn--primary">Create Database</button>
-          <button
-            type="button"
-            class="ru-btn ru-btn--secondary"
-            @click="submitDropDatabase"
-          >
-            Drop Database
-          </button>
-        </div>
-      </form>
+    <div v-if="activeTab === 'redis'" class="ru-redis-dbs">
+      <button
+        v-for="idx in 16"
+        :key="idx - 1"
+        type="button"
+        class="ru-redis-db-tab"
+        :class="{ 'ru-redis-db-tab--active': redisDbIndex === idx - 1 }"
+        @click="redisDbIndex = idx - 1"
+      >
+        DB{{ idx - 1 }} (0)
+      </button>
+    </div>
 
-      <form class="ru-surface ru-card" @submit.prevent="submitCreateUser">
-        <h2 class="ru-section-title">Create Database User</h2>
-        <input
-          v-model="dbUsername"
-          type="text"
-          class="ru-input"
-          placeholder="Username (alphanumeric + underscore)"
-        />
-        <input
-          v-model="dbHost"
-          type="text"
-          class="ru-input"
-          placeholder="Host (localhost, 127.0.0.1, or %)"
-        />
-        <input
-          v-model="dbPassword"
-          type="password"
-          class="ru-input"
-          placeholder="Password (min 8 characters)"
-        />
-        <button type="submit" class="ru-btn ru-btn--dark">Create User</button>
-      </form>
+    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
+    <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
 
-      <form class="ru-surface ru-card" @submit.prevent="submitSetPassword">
-        <h2 class="ru-section-title">Change User Password</h2>
-        <input
-          v-model="dbUsername"
-          type="text"
-          class="ru-input"
-          placeholder="Username"
-        />
-        <input
-          v-model="dbHost"
-          type="text"
-          class="ru-input"
-          placeholder="Host (localhost, 127.0.0.1, or %)"
-        />
-        <input
-          v-model="newPassword"
-          type="password"
-          class="ru-input"
-          placeholder="New password (min 8 characters)"
-        />
-        <button type="submit" class="ru-btn ru-btn--dark">Update Password</button>
-      </form>
-
-      <div class="ru-surface ru-card">
-        <h2 class="ru-section-title">User Privileges</h2>
-        <input
-          v-model="dbUsername"
-          type="text"
-          class="ru-input"
-          placeholder="Username"
-        />
-        <input
-          v-model="privDatabase"
-          type="text"
-          class="ru-input"
-          placeholder="Target database"
-        />
-        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
-          <label v-for="priv in ALLOWED_PRIVILEGES" :key="priv" style="display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.85rem;">
-            <input v-model="selectedPrivileges" type="checkbox" :value="priv" />
-            <span>{{ priv }}</span>
-          </label>
-        </div>
-        <div class="ru-card__actions">
-          <button type="button" class="ru-btn ru-btn--primary" @click="submitPrivileges('grant')">Grant</button>
-          <button type="button" class="ru-btn ru-btn--ghost" @click="submitPrivileges('revoke')">Revoke</button>
-        </div>
+    <template v-if="activeTab === 'redis'">
+      <div v-if="redisKeys.length === 0" class="ru-state-box">
+        <p class="ru-state-box__title">No keys in DB{{ redisDbIndex }}</p>
+        <p class="ru-state-box__desc">No Data</p>
       </div>
+      <div v-else class="ru-table-wrap">
+        <table class="ru-table">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Value</th>
+              <th>Data type</th>
+              <th>Data length</th>
+              <th>Term of validity</th>
+              <th>Operate</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in redisKeys" :key="item.key">
+              <td class="ru-mono">{{ item.key }}</td>
+              <td class="ru-mono">{{ item.value }}</td>
+              <td>{{ item.type }}</td>
+              <td class="ru-mono">{{ item.value.length }}</td>
+              <td>{{ item.ttl < 0 ? "Permanent" : `${item.ttl}s` }}</td>
+              <td>
+                <button type="button" class="ru-btn ru-btn--secondary" @click="deleteRedisKey(item.key)">
+                  Delete
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
 
-      <div class="ru-surface ru-card">
-        <h2 class="ru-section-title">phpMyAdmin (Post-MVP)</h2>
-        <select v-model="pmaWebserver" class="ru-select">
-          <option value="nginx">Nginx</option>
-          <option value="apache">Apache</option>
-        </select>
-        <select v-model="pmaPhpVersion" class="ru-select">
-          <option value="8.2">PHP 8.2</option>
-          <option value="8.3">PHP 8.3</option>
-          <option value="8.4">PHP 8.4</option>
-        </select>
-        <select v-model="pmaBindMode" class="ru-select">
-          <option value="loopback">Loopback Only (127.0.0.1)</option>
-          <option value="https">Explicit HTTPS Domain</option>
-        </select>
-        <input
-          v-if="pmaBindMode === 'https'"
-          v-model="pmaDomain"
-          type="text"
-          class="ru-input"
-          placeholder="HTTPS domain (e.g. pma.example.com)"
-        />
-        <div class="ru-card__actions">
-          <button type="button" class="ru-btn ru-btn--dark" @click="submitInstallPhpMyAdmin">Install</button>
-          <button type="button" class="ru-btn ru-btn--primary" @click="submitConfigurePhpMyAdmin">Configure</button>
-          <button type="button" class="ru-btn ru-btn--ghost" @click="submitUninstallPhpMyAdmin">Uninstall</button>
-        </div>
+    <template v-else>
+    <div v-if="filteredDatabases.length === 0" class="ru-state-box">
+      <p class="ru-state-box__title">No databases found</p>
+      <p class="ru-state-box__desc">
+        Click <strong>+ Add DB</strong> to create a database and user on the selected node.
+      </p>
+    </div>
+
+    <div v-else class="ru-table-wrap">
+      <table class="ru-table">
+        <thead>
+          <tr>
+            <th>Database name</th>
+            <th>Username</th>
+            <th>Password</th>
+            <th>Backup</th>
+            <th>Location</th>
+            <th>Note</th>
+            <th>Operate</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="db in filteredDatabases" :key="db.name">
+            <td class="ru-mono"><strong>{{ db.name }}</strong></td>
+            <td class="ru-mono">{{ db.username }}</td>
+            <td class="ru-mono">********</td>
+            <td class="ru-site-meta">Not exist</td>
+            <td>{{ db.location }}</td>
+            <td class="ru-site-meta">{{ db.note || "-" }}</td>
+            <td>
+              <div class="ru-row-actions">
+                <button
+                  type="button"
+                  class="ru-btn ru-btn--secondary"
+                  @click="dispatchDb('database.drop', { engine: db.engine === 'mariadb' ? 'mariadb' : 'mysql', database_name: db.name })"
+                >
+                  Delete
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    </template>
+
+    <div
+      v-if="showAddModal"
+      class="ru-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add Database"
+      @click.self="showAddModal = false"
+    >
+      <div class="ru-surface ru-modal">
+        <header class="ru-modal__header">
+          <strong>{{ activeTab === "redis" ? "Add Key" : `Add Database (${activeTab.toUpperCase()})` }}</strong>
+          <button type="button" class="ru-btn ru-btn--secondary" @click="showAddModal = false">
+            Close
+          </button>
+        </header>
+        <form v-if="activeTab === 'redis'" class="ru-modal__body" @submit.prevent="submitAddRedisKey">
+          <div class="ru-kv-grid">
+            <label class="ru-kv-label">Database</label>
+            <select v-model.number="redisDbIndex" class="ru-select">
+              <option v-for="idx in 16" :key="idx - 1" :value="idx - 1">DB{{ idx - 1 }}</option>
+            </select>
+            <label class="ru-kv-label">Key</label>
+            <input v-model="redisKeyInput" type="text" class="ru-input ru-mono" placeholder="Please enter key" required />
+            <label class="ru-kv-label">Value</label>
+            <textarea v-model="redisValueInput" rows="3" class="ru-input ru-mono" placeholder="Please enter value" />
+            <label class="ru-kv-label">Term of validity (sec)</label>
+            <input v-model.number="redisTtlInput" type="number" min="0" class="ru-input ru-mono" placeholder="0 or empty = permanent" />
+          </div>
+          <div class="ru-row-actions">
+            <button type="button" class="ru-btn ru-btn--secondary" @click="showAddModal = false">
+              Cancel
+            </button>
+            <button type="submit" class="ru-btn ru-btn--primary">Confirm</button>
+          </div>
+        </form>
+        <form v-else class="ru-modal__body" @submit.prevent="submitCreateDatabase">
+          <div class="ru-kv-grid">
+            <label class="ru-kv-label">Database name</label>
+            <input v-model="dbName" type="text" class="ru-input ru-mono" placeholder="app_db" required />
+            <label class="ru-kv-label">Username</label>
+            <input v-model="dbUsername" type="text" class="ru-input ru-mono" placeholder="app_user" />
+            <label class="ru-kv-label">Password</label>
+            <input v-model="dbPassword" type="password" class="ru-input" placeholder="********" />
+            <label class="ru-kv-label">Location</label>
+            <input v-model="dbHost" type="text" class="ru-input ru-mono" />
+            <label class="ru-kv-label">Note</label>
+            <input v-model="dbNote" type="text" class="ru-input" placeholder="Optional note" />
+          </div>
+          <div class="ru-row-actions">
+            <button type="button" class="ru-btn ru-btn--secondary" @click="showAddModal = false">
+              Cancel
+            </button>
+            <button type="submit" class="ru-btn ru-btn--primary">Confirm</button>
+          </div>
+        </form>
       </div>
     </div>
   </section>
@@ -307,46 +383,108 @@ function submitPrivileges(action: "grant" | "revoke"): void {
 .ru-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-}
-
-.ru-forms-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
 }
 
-.ru-card {
-  padding: var(--space-5);
+.ru-project-tabs {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: var(--space-2);
+  flex-wrap: wrap;
 }
 
-.ru-card__row {
+.ru-project-tab {
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: var(--space-2) var(--space-1);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+
+.ru-project-tab--active {
+  color: var(--color-brand-primary);
+  border-bottom-color: var(--color-brand-primary);
+}
+
+.ru-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
 }
 
-.ru-input {
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-family: var(--font-sans);
-  font-size: 14px;
+.ru-site-meta {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 
-.ru-feedback {
+.ru-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  z-index: 50;
+}
+
+.ru-modal {
+  width: 100%;
+  max-width: 520px;
+  border-top: 3px solid var(--color-brand-primary);
+}
+
+.ru-modal__header {
   padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--color-status-healthy);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
-@media (max-width: 900px) {
-  .ru-forms-grid {
-    grid-template-columns: 1fr;
-  }
+.ru-modal__body {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ru-kv-grid {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.ru-kv-label {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.ru-redis-dbs {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
+.ru-redis-db-tab {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.ru-redis-db-tab--active {
+  border-color: var(--color-brand-primary);
+  color: var(--color-brand-primary);
+  font-weight: 600;
 }
 </style>

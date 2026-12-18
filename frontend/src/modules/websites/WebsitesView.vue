@@ -18,7 +18,7 @@ const siteModalChanged = ref(false);
 const domain = ref("");
 const siteSlug = ref("");
 const description = ref("");
-const websitePath = ref("/opt/red-union/apps");
+const websitePath = ref("/opt/red-union/wwwroot");
 const applySsl = ref(false);
 const ftpOption = ref("none");
 const dbOption = ref("none");
@@ -46,6 +46,120 @@ onMounted(async () => {
 const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const busy = ref(false);
+
+const vhostSite = ref<{ slug: string; domain: string } | null>(null);
+const vhostEngine = ref<"nginx" | "apache" | "rewrite">("nginx");
+const vhostContent = ref("");
+
+const aliasSite = ref<{ slug: string; domain: string } | null>(null);
+const aliasDomainInput = ref("");
+
+const logsSite = ref<{ slug: string; domain: string } | null>(null);
+const logsType = ref<"access" | "error">("access");
+const logsLines = ref<string[]>([]);
+const logsTruncated = ref(false);
+const logsLoading = ref(false);
+const logsError = ref<string | null>(null);
+
+const deleteSite = ref<{ slug: string; domain: string; webserver: string } | null>(null);
+
+async function openVhostEditor(slug: string, domainName: string): Promise<void> {
+  vhostSite.value = { slug, domain: domainName };
+  await loadVhostContent();
+}
+
+async function loadVhostContent(): Promise<void> {
+  if (!vhostSite.value) return;
+  try {
+    const res = await fetch(
+      `/api/v1/websites/${encodeURIComponent(vhostSite.value.slug)}/vhost?engine=${vhostEngine.value}`,
+    );
+    if (!res.ok) return;
+    const data = (await res.json()) as { content?: string };
+    vhostContent.value = data.content ?? "";
+  } catch {
+    // Ignore transient errors.
+  }
+}
+
+async function saveVhostContent(): Promise<void> {
+  if (!vhostSite.value) return;
+  feedback.value = null;
+  errorMsg.value = null;
+  try {
+    const res = await fetch(
+      `/api/v1/websites/${encodeURIComponent(vhostSite.value.slug)}/vhost`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engine: vhostEngine.value, content: vhostContent.value }),
+      },
+    );
+    if (!res.ok) {
+      const err = (await res.json()) as { error?: string };
+      errorMsg.value = err.error ?? "Vhost validation failed (rolled back).";
+      return;
+    }
+    feedback.value = `Saved ${vhostEngine.value} config for ${vhostSite.value.domain}.`;
+    vhostSite.value = null;
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : "Failed to save vhost.";
+  }
+}
+
+async function openLogsModal(slug: string, domainName: string): Promise<void> {
+  logsSite.value = { slug, domain: domainName };
+  await loadWebsiteLogs();
+}
+
+async function loadWebsiteLogs(): Promise<void> {
+  if (!logsSite.value) return;
+  const targetSlug = logsSite.value.slug;
+  logsLoading.value = true;
+  logsError.value = null;
+  try {
+    const res = await fetch(
+      `/api/v1/websites/${encodeURIComponent(targetSlug)}/logs?type=${logsType.value}&limit=100`,
+      {
+        headers: fleet.authToken ? { Authorization: `Bearer ${fleet.authToken}` } : {},
+      },
+    );
+    if (logsSite.value?.slug !== targetSlug) return;
+    if (!res.ok) {
+      logsError.value = `Failed to load logs (HTTP ${res.status}).`;
+      logsLines.value = [];
+      return;
+    }
+    const data = (await res.json()) as { lines?: string[]; truncated?: boolean };
+    logsLines.value = data.lines ?? [];
+    logsTruncated.value = Boolean(data.truncated);
+  } catch (err) {
+    logsError.value = err instanceof Error ? err.message : "Failed to load logs.";
+  } finally {
+    logsLoading.value = false;
+  }
+}
+
+async function submitAlias(op: "website.alias_add" | "website.alias_remove"): Promise<void> {
+  if (!aliasSite.value || !aliasDomainInput.value.trim()) return;
+  await runSiteAction(op, {
+    site_slug: aliasSite.value.slug,
+    alias_domain: aliasDomainInput.value.trim().toLowerCase(),
+  });
+  aliasDomainInput.value = "";
+  aliasSite.value = null;
+}
+
+async function confirmDeleteWebsite(): Promise<void> {
+  if (!deleteSite.value) return;
+  await runSiteAction("website.remove", {
+    site_slug: deleteSite.value.slug,
+    domain: deleteSite.value.domain,
+    webserver: deleteSite.value.webserver,
+  });
+  deleteSite.value = null;
+  await fleet.refreshAll();
+}
 
 const projectTabs: Array<{ id: ProjectTab; label: string }> = [
   { id: "php", label: "PHP Project" },
@@ -251,13 +365,6 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
                 <button
                   type="button"
                   class="ru-btn ru-btn--secondary"
-                  @click="openSiteModify(site)"
-                >
-                  Modify
-                </button>
-                <button
-                  type="button"
-                  class="ru-btn ru-btn--secondary"
                   @click="runSiteAction('site.backup', { site_slug: site.site_slug })"
                 >
                   Backup
@@ -389,14 +496,6 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
         </form>
       </div>
     </div>
-
-    <SiteModifyModal
-      v-if="selectedSite"
-      :site="selectedSite"
-      :php-versions="installedPhpVersions"
-      @close="closeSiteModify"
-      @changed="siteModalChanged = true"
-    />
   </section>
 </template>
 
