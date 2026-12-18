@@ -4,6 +4,7 @@ import ServersView from "@/modules/servers/ServersView.vue";
 import SoftwareCenterView from "@/modules/software-center/SoftwareCenterView.vue";
 import DatabasesView from "@/modules/databases/DatabasesView.vue";
 import WebsitesView from "@/modules/websites/WebsitesView.vue";
+import FilesView from "@/modules/files/FilesView.vue";
 import DnsView from "@/modules/dns/DnsView.vue";
 import MonitoringView from "@/modules/monitoring/MonitoringView.vue";
 import JobsView from "@/modules/jobs/JobsView.vue";
@@ -20,6 +21,7 @@ export const router = createRouter({
     { path: "/webservers", redirect: "/software-center" },
     { path: "/databases", name: "databases", component: DatabasesView },
     { path: "/websites", name: "websites", component: WebsitesView },
+    { path: "/files", name: "files", component: FilesView },
     { path: "/dns", name: "dns", component: DnsView },
     { path: "/monitoring", name: "monitoring", component: MonitoringView },
     { path: "/jobs", name: "jobs", component: JobsView },

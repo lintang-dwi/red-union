@@ -8,6 +8,7 @@ rust-version.workspace = true
 chrono.workspace = true
 red-union-core = { path = "../core" }
 red-union-database-manager = { path = "../database-manager" }
+red-union-file-manager = { path = "../file-manager" }
 red-union-operation-executor = { path = "../operation-executor" }
 red-union-operation-registry = { path = "../operation-registry" }
 red-union-package-manager = { path = "../package-manager" }

@@ -356,7 +356,75 @@ pub async fn report_agent_job(
     )
     .await?;
 
+    // For Agent-targeted Let's Encrypt issuance, only flip the site's SSL flag
+    // after the Worker reports the job succeeded (certbot + vhost reload done).
+    if report.state == JobState::Succeeded {
+        apply_agent_ssl_success(&state, sender_node, job_id).await;
+    }
+
     Ok(Json(serde_json::json!({"ok": true})))
+}
+
+/// Mirrors a successful Agent `website.issue_ssl` job into `websites.ssl_enabled`.
+async fn apply_agent_ssl_success(state: &AppState, node_id: Uuid, job_id: Uuid) {
+    let row = match sqlx::query("SELECT operation, parameters_json FROM jobs WHERE id = ?1 LIMIT 1")
+        .bind(job_id.to_string())
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(Some(row)) => row,
+        _ => return,
+    };
+    let operation: String = match row.try_get("operation") {
+        Ok(op) => op,
+        Err(_) => return,
+    };
+    if operation != "website.issue_ssl" {
+        return;
+    }
+    let params_raw: String = match row.try_get("parameters_json") {
+        Ok(raw) => raw,
+        Err(_) => return,
+    };
+    let params: serde_json::Value = match serde_json::from_str(&params_raw) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let site_slug = params
+        .pointer("/config/site_slug")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let domain = params
+        .get("domain")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+
+    let result = match (site_slug, domain) {
+        (Some(slug), _) => {
+            sqlx::query(
+                "UPDATE websites SET ssl_enabled = 1
+                 WHERE site_slug = ?1 AND node_id = ?2",
+            )
+            .bind(slug)
+            .bind(node_id.to_string())
+            .execute(&state.db)
+            .await
+        }
+        (None, Some(domain)) => {
+            sqlx::query(
+                "UPDATE websites SET ssl_enabled = 1
+                 WHERE domain = ?1 AND node_id = ?2",
+            )
+            .bind(domain)
+            .bind(node_id.to_string())
+            .execute(&state.db)
+            .await
+        }
+        (None, None) => return,
+    };
+    if let Err(err) = result {
+        tracing::error!(%job_id, error = %err, "failed to mirror agent SSL success");
+    }
 }
 
 /// `POST /api/v1/nodes/:node_id/revoke` — Admin only, revokes an Agent's credentials.

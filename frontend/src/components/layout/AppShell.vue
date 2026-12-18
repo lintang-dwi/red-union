@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from "vue-router";
 import {
   Activity,
   Database,
+  FolderOpen,
   Globe,
   HardDrive,
   LayoutDashboard,
@@ -49,6 +50,7 @@ const navGroups: NavGroup[] = [
       { label: "Software Center", to: "/software-center", icon: Package },
       { label: "Databases", to: "/databases", icon: Database },
       { label: "Websites", to: "/websites", icon: Globe },
+      { label: "Files", to: "/files", icon: FolderOpen },
       { label: "DNS", to: "/dns", icon: Globe },
     ],
   },
@@ -467,12 +469,28 @@ onBeforeUnmount(() => {
     padding: 0 var(--space-4);
   }
 
+  .ru-topbar__left {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ru-topbar__left .ru-select {
+    flex: 1;
+    min-width: 0;
+  }
+
   .ru-topbar__jobs-link {
     display: none;
   }
 
   .ru-content {
     padding: var(--space-4);
+  }
+}
+
+@media (max-width: 479px) {
+  .ru-topbar__left .ru-eyebrow {
+    display: none;
   }
 }
 </style>

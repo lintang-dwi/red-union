@@ -55,11 +55,6 @@ pub struct WebsiteActionResponse {
     pub job: JobSummary,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct IssueSslRequest {
-    pub email: String,
-}
-
 /// `GET /api/v1/websites` — Lists website inventory across Master and Agent nodes.
 pub async fn list_websites(
     State(state): State<AppState>,
@@ -172,46 +167,6 @@ pub async fn create_website(
     }))
 }
 
-/// `POST /api/v1/websites/:id/ssl` — Dispatches `website.issue_ssl` and marks SSL enabled.
-pub async fn issue_website_ssl(
-    State(state): State<AppState>,
-    AuthUser(principal): AuthUser,
-    Path(website_id): Path<Uuid>,
-    Json(req): Json<IssueSslRequest>,
-) -> Result<Json<JobSummary>, ApiError> {
-    principal.require(Permission::DispatchHostingJob)?;
-    let site = fetch_website(&state, website_id).await?;
-    let node_role = fetch_node_role(&state, site.node_id).await?;
-
-    let webserver = if site.webserver == "apache" {
-        WebServerEngine::Apache
-    } else {
-        WebServerEngine::Nginx
-    };
-
-    let typed_op = TypedOperation::WebsiteIssueSsl {
-        domain: site.domain,
-        email: req.email,
-        webserver,
-    };
-    typed_op.validate()?;
-
-    let job = dispatch_site_job(
-        &state,
-        site.node_id,
-        node_role,
-        &principal.username,
-        typed_op,
-    )
-    .await?;
-    sqlx::query("UPDATE websites SET ssl_enabled = 1 WHERE id = ?1")
-        .bind(website_id.to_string())
-        .execute(&state.db)
-        .await?;
-
-    Ok(Json(job))
-}
-
 /// `POST /api/v1/websites/:id/health` — Dispatches `website.health_check`.
 pub async fn check_website_health(
     State(state): State<AppState>,
@@ -287,7 +242,8 @@ async fn dispatch_site_job(
     actor: &str,
     typed_op: TypedOperation,
 ) -> Result<JobSummary, ApiError> {
-    let params_val = serde_json::to_value(&typed_op)
+    let params_val = typed_op
+        .params_value()
         .map_err(|e| ApiError::Internal(format!("serialize op: {e}")))?;
     let sanitized = sanitize_json(&params_val);
     let sanitized_str = serde_json::to_string(&sanitized)

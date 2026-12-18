@@ -1452,7 +1452,6 @@ dependencies = [
  "argon2",
  "chrono",
  "rand 0.8.8",
- "red-union-security",
  "serde",
  "thiserror",
 ]
@@ -1473,6 +1472,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
  "futures",
@@ -1481,6 +1481,7 @@ dependencies = [
  "red-union-core",
  "red-union-database",
  "red-union-database-manager",
+ "red-union-file-manager",
  "red-union-job-engine",
  "red-union-monitoring",
  "red-union-operation-executor",
@@ -1494,6 +1495,7 @@ dependencies = [
  "red-union-webserver-manager",
  "serde",
  "serde_json",
+ "sha1",
  "sqlx",
  "thiserror",
  "tokio",
@@ -1540,12 +1542,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "red-union-file-manager"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "red-union-job-engine"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "red-union-core",
  "red-union-database-manager",
+ "red-union-file-manager",
  "red-union-operation-executor",
  "red-union-operation-registry",
  "red-union-package-manager",
@@ -1635,13 +1650,18 @@ dependencies = [
 name = "red-union-provisioning"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "red-union-operation-executor",
  "red-union-operation-registry",
  "red-union-php-manager",
  "red-union-system-adapter",
  "red-union-webserver-manager",
  "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

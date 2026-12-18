@@ -56,6 +56,193 @@ pub enum DatabaseEngine {
     Postgresql,
 }
 
+/// A single domain binding for a website (`domain` may be a wildcard like `*.example.com`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteDomainSpec {
+    pub domain: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub wildcard: bool,
+}
+
+fn default_port() -> u16 {
+    80
+}
+
+/// Path password-protection entry rendered as an Nginx `auth_basic` location.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteLimitAccessSpec {
+    pub name: String,
+    pub path: String,
+    pub auth_user: String,
+    /// Pre-hashed `{SHA}<base64>` credential produced by the control plane; never plaintext.
+    pub auth_hash: String,
+}
+
+/// Redirect rule for a site path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteRedirectSpec {
+    pub source: String,
+    pub target: String,
+    #[serde(default = "default_redirect_type")]
+    pub redirect_type: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_redirect_type() -> String {
+    "301".to_string()
+}
+
+/// Reverse-proxy rule for a site path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteReverseProxySpec {
+    pub name: String,
+    pub proxy_dir: String,
+    pub target_url: String,
+    #[serde(default)]
+    pub cache_enabled: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Hotlink protection settings rendered into the site vhost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteHotlinkSpec {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub suffixes: Vec<String>,
+    #[serde(default = "default_true")]
+    pub allow_empty_referer: bool,
+    #[serde(default)]
+    pub access_domains: Vec<String>,
+    #[serde(default = "default_hotlink_response")]
+    pub response: String,
+}
+
+impl Default for SiteHotlinkSpec {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            suffixes: Vec::new(),
+            allow_empty_referer: true,
+            access_domains: Vec::new(),
+            response: default_hotlink_response(),
+        }
+    }
+}
+
+fn default_hotlink_response() -> String {
+    "404".to_string()
+}
+
+/// Maintenance-mode page settings rendered into a static page and vhost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteMaintenanceSpec {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_maintenance_template")]
+    pub template: String,
+    #[serde(default = "default_maintenance_title")]
+    pub title: String,
+    #[serde(default)]
+    pub heading: String,
+    #[serde(default)]
+    pub text1: String,
+    #[serde(default)]
+    pub text2: String,
+    #[serde(default)]
+    pub social_links: Vec<String>,
+    #[serde(default)]
+    pub auto_recovery_minutes: u16,
+}
+
+impl Default for SiteMaintenanceSpec {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            template: default_maintenance_template(),
+            title: default_maintenance_title(),
+            heading: String::new(),
+            text1: String::new(),
+            text2: String::new(),
+            social_links: Vec::new(),
+            auto_recovery_minutes: 0,
+        }
+    }
+}
+
+fn default_maintenance_template() -> String {
+    "default".to_string()
+}
+
+fn default_maintenance_title() -> String {
+    "Site under maintenance".to_string()
+}
+
+fn default_running_directory() -> String {
+    "/".to_string()
+}
+
+fn default_index_files() -> Vec<String> {
+    vec![
+        "index.php".to_string(),
+        "index.html".to_string(),
+        "index.htm".to_string(),
+    ]
+}
+
+/// Complete structured snapshot used to render and apply a site's vhost/pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteConfigPayload {
+    pub primary_domain: String,
+    pub site_slug: String,
+    pub webserver: WebServerEngine,
+    #[serde(default)]
+    pub php_version: Option<String>,
+    #[serde(default)]
+    pub previous_php_version: Option<String>,
+    #[serde(default)]
+    pub previous_webserver: Option<WebServerEngine>,
+    #[serde(default)]
+    pub domains: Vec<SiteDomainSpec>,
+    pub document_root: String,
+    #[serde(default)]
+    pub subdirectory: String,
+    #[serde(default = "default_running_directory")]
+    pub running_directory: String,
+    #[serde(default)]
+    pub anti_xss: bool,
+    #[serde(default)]
+    pub session_isolation: bool,
+    #[serde(default = "default_true")]
+    pub write_access_log: bool,
+    #[serde(default = "default_index_files")]
+    pub index_files: Vec<String>,
+    #[serde(default)]
+    pub rewrite_rules: String,
+    #[serde(default)]
+    pub limit_access: Vec<SiteLimitAccessSpec>,
+    #[serde(default)]
+    pub redirects: Vec<SiteRedirectSpec>,
+    #[serde(default)]
+    pub redirect_404: Option<String>,
+    #[serde(default)]
+    pub reverse_proxies: Vec<SiteReverseProxySpec>,
+    #[serde(default)]
+    pub hotlink: SiteHotlinkSpec,
+    #[serde(default)]
+    pub maintenance: SiteMaintenanceSpec,
+    #[serde(default)]
+    pub ssl_enabled: bool,
+}
+
 /// Canonical allowlisted application identifiers for configuration/log management.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ManagedAppId {

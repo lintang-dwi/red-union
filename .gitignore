@@ -38,6 +38,7 @@ Thumbs.db
 /ispconfig
 /hestiaCP
 *.tsbuildinfo
+.qoder
 
 # Adoption & audit reports (local working docs)
 /docs/*-adoption/

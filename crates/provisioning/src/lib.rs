@@ -8,14 +8,27 @@ use red_union_operation_executor::{
     AllowedBinary, CommandOutput, CommandRunner, CommandSpec, ExecutorError,
 };
 use red_union_operation_registry::{
-    validate_cron_schedule, validate_domain_name, validate_email, validate_php_version,
-    validate_site_slug, validate_slug, RegistryError, ServiceAction, WebServerEngine,
+    validate_cert_domains, validate_cron_schedule, validate_domain_name, validate_email,
+    validate_php_version, validate_site_slug, validate_slug, RegistryError, ServiceAction,
+    WebServerEngine,
 };
 use red_union_php_manager::{manage_php_fpm_service, PhpError};
 use red_union_system_adapter::{restore_backup, write_with_backup, SystemAdapterError};
 use red_union_webserver_manager::{apply_config_safely, manage_service, WebServerError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+pub mod site_config;
+pub mod ssl;
+pub use site_config::{
+    apply_site_config, auth_dir_from_env, render_maintenance_html, render_site_vhost,
+    render_site_vhost_with_paths, RED_UNION_AUTH_DIR,
+};
+pub use ssl::{
+    decode_certificate_pem, inspect_live_certificate, letsencrypt_dir_from_env,
+    parse_certificate_der, parse_certificate_pem, CertificateInfo, LiveCertificate,
+    DEFAULT_LETSENCRYPT_DIR,
+};
 
 /// Isolated hosting paths and Linux identity computed for a single website.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +95,28 @@ impl Default for ProvisioningRoots {
     }
 }
 
+impl ProvisioningRoots {
+    /// Loads production roots, overridable via `RED_UNION_WWW_ROOT`,
+    /// `RED_UNION_NGINX_SITES_DIR`, `RED_UNION_APACHE_SITES_DIR`, and `RED_UNION_PHP_ETC_ROOT`.
+    #[must_use]
+    pub fn from_env() -> Self {
+        let defaults = Self::default();
+        let env_path = |key: &str, fallback: PathBuf| {
+            std::env::var(key)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or(fallback)
+        };
+        Self {
+            www_root: env_path("RED_UNION_WWW_ROOT", defaults.www_root),
+            nginx_sites_dir: env_path("RED_UNION_NGINX_SITES_DIR", defaults.nginx_sites_dir),
+            apache_sites_dir: env_path("RED_UNION_APACHE_SITES_DIR", defaults.apache_sites_dir),
+            php_etc_root: env_path("RED_UNION_PHP_ETC_ROOT", defaults.php_etc_root),
+        }
+    }
+}
+
 /// Errors raised during website provisioning, SSL issuance, or removal.
 #[derive(Debug, Error)]
 pub enum ProvisioningError {
@@ -102,6 +137,9 @@ pub enum ProvisioningError {
 
     #[error("provisioning command failed (exit {exit_code}): {stderr}")]
     CommandFailed { exit_code: i32, stderr: String },
+
+    #[error("certificate error: {0}")]
+    Certificate(String),
 }
 
 /// Renders a clean, isolated Nginx virtual host configuration for `spec`.
@@ -310,53 +348,89 @@ pub async fn remove_website_configs(
     ))
 }
 
-/// Issues a Let's Encrypt certificate via `certbot` without shell interpolation.
+fn certbot_plugin_arg(webserver: WebServerEngine) -> &'static str {
+    match webserver {
+        WebServerEngine::Nginx => "--nginx",
+        WebServerEngine::Apache => "--apache",
+    }
+}
+
+/// Builds `certbot certonly` arguments. Uses the authenticator plugin only
+/// (`certonly` never installs or edits virtual hosts; Red Union renders its own).
+fn certbot_certonly_args(
+    domain: &str,
+    domains: &[String],
+    email: Option<&str>,
+    webserver: WebServerEngine,
+    renewal: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "certonly".to_string(),
+        certbot_plugin_arg(webserver).to_string(),
+        "--cert-name".to_string(),
+        domain.to_string(),
+    ];
+    for san in domains {
+        args.push("-d".to_string());
+        args.push(san.clone());
+    }
+    args.push("--non-interactive".to_string());
+    args.push("--agree-tos".to_string());
+    if let Some(email) = email {
+        args.push("--email".to_string());
+        args.push(email.to_string());
+    }
+    if renewal {
+        args.push("--expand".to_string());
+        args.push("--force-renewal".to_string());
+    } else {
+        args.push("--keep-until-expiring".to_string());
+        args.push("--expand".to_string());
+    }
+    args
+}
+
+/// Issues (or expands) a multi-domain Let's Encrypt certificate with `certbot certonly`
+/// under lineage name `domain` (`/etc/letsencrypt/live/<domain>/`), without shell
+/// interpolation or Certbot-managed virtual host edits.
 pub async fn issue_ssl_certificate(
     runner: &dyn CommandRunner,
     domain: &str,
+    domains: &[String],
     email: &str,
     webserver: WebServerEngine,
 ) -> Result<CommandOutput, ProvisioningError> {
     validate_domain_name(domain)?;
     validate_email(email)?;
-
-    let plugin = match webserver {
-        WebServerEngine::Nginx => "--nginx",
-        WebServerEngine::Apache => "--apache",
-    };
+    validate_cert_domains(domain, domains)?;
 
     let spec = CommandSpec {
         binary: AllowedBinary::Certbot,
-        args: vec![
-            plugin.into(),
-            "-d".into(),
-            domain.into(),
-            "--non-interactive".into(),
-            "--agree-tos".into(),
-            "--email".into(),
-            email.into(),
-            "--redirect".into(),
-        ],
-        timeout: Duration::from_secs(120),
+        args: certbot_certonly_args(domain, domains, Some(email), webserver, false),
+        timeout: Duration::from_secs(300),
     };
     run_checked(runner, &spec).await
 }
 
-/// Renews a Let's Encrypt certificate for `domain` via `certbot renew`.
+/// Renews the Let's Encrypt certificate lineage `domain`, keeping the current SAN set
+/// (with `--expand`) and forcing renewal for an explicit renew request.
 pub async fn renew_ssl_certificate(
     runner: &dyn CommandRunner,
     domain: &str,
+    domains: &[String],
+    email: Option<&str>,
+    webserver: WebServerEngine,
 ) -> Result<CommandOutput, ProvisioningError> {
     validate_domain_name(domain)?;
+    validate_cert_domains(domain, domains)?;
+    if let Some(email) = email {
+        validate_email(email)?;
+    }
+
     let spec = CommandSpec {
         binary: AllowedBinary::Certbot,
-        args: vec![
-            "renew".into(),
-            "--cert-name".into(),
-            domain.into(),
-            "--non-interactive".into(),
-        ],
-        timeout: Duration::from_secs(120),
+        args: certbot_certonly_args(domain, domains, email, webserver, true),
+        timeout: Duration::from_secs(300),
     };
     run_checked(runner, &spec).await
 }
@@ -648,7 +722,162 @@ async fn run_checked(
 
 #[cfg(test)]
 mod tests {
-    use super::{render_nginx_vhost, render_php_fpm_pool, SiteIsolationSpec};
+    use super::{
+        issue_ssl_certificate, render_nginx_vhost, render_php_fpm_pool, renew_ssl_certificate,
+        SiteIsolationSpec,
+    };
+    use red_union_operation_executor::{
+        AllowedBinary, CommandOutput, CommandRunner, CommandSpec, ExecutorError,
+    };
+    use red_union_operation_registry::WebServerEngine;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct SslRecordingRunner {
+        calls: Mutex<Vec<(AllowedBinary, Vec<String>)>>,
+    }
+
+    impl SslRecordingRunner {
+        fn calls(&self) -> Vec<(AllowedBinary, Vec<String>)> {
+            self.calls.lock().expect("lock").clone()
+        }
+    }
+
+    impl CommandRunner for SslRecordingRunner {
+        fn run<'a>(
+            &'a self,
+            spec: &'a CommandSpec,
+        ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, ExecutorError>> + Send + 'a>>
+        {
+            Box::pin(async move {
+                self.calls
+                    .lock()
+                    .expect("lock")
+                    .push((spec.binary, spec.args.clone()));
+                Ok(CommandOutput {
+                    exit_code: 0,
+                    stdout: "Successfully received certificate.".into(),
+                    stderr: String::new(),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_ssl_uses_certonly_with_cert_name_and_san_domains() {
+        let runner = SslRecordingRunner::default();
+        let domains = vec![
+            "shop.example.com".to_string(),
+            "www.shop.example.com".to_string(),
+        ];
+        issue_ssl_certificate(
+            &runner,
+            "shop.example.com",
+            &domains,
+            "ops@example.com",
+            WebServerEngine::Nginx,
+        )
+        .await
+        .expect("issue ssl");
+
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        let (binary, args) = &calls[0];
+        assert_eq!(*binary, AllowedBinary::Certbot);
+        assert_eq!(
+            args,
+            &vec![
+                "certonly".to_string(),
+                "--nginx".to_string(),
+                "--cert-name".to_string(),
+                "shop.example.com".to_string(),
+                "-d".to_string(),
+                "shop.example.com".to_string(),
+                "-d".to_string(),
+                "www.shop.example.com".to_string(),
+                "--non-interactive".to_string(),
+                "--agree-tos".to_string(),
+                "--email".to_string(),
+                "ops@example.com".to_string(),
+                "--keep-until-expiring".to_string(),
+                "--expand".to_string(),
+            ]
+        );
+        assert!(!args.iter().any(|a| a == "--redirect" || a == "--install"));
+
+        // Wildcard SANs and invalid emails are rejected before any command runs.
+        let bad_runner = SslRecordingRunner::default();
+        assert!(issue_ssl_certificate(
+            &bad_runner,
+            "shop.example.com",
+            &[
+                "shop.example.com".to_string(),
+                "*.shop.example.com".to_string()
+            ],
+            "ops@example.com",
+            WebServerEngine::Nginx,
+        )
+        .await
+        .is_err());
+        assert!(issue_ssl_certificate(
+            &bad_runner,
+            "shop.example.com",
+            &["shop.example.com".to_string()],
+            "bad;email@example.com",
+            WebServerEngine::Apache,
+        )
+        .await
+        .is_err());
+        assert!(bad_runner.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn renew_ssl_keeps_san_domains_with_expand_and_force_renewal() {
+        let runner = SslRecordingRunner::default();
+        let domains = vec![
+            "shop.example.com".to_string(),
+            "www.shop.example.com".to_string(),
+        ];
+        renew_ssl_certificate(
+            &runner,
+            "shop.example.com",
+            &domains,
+            Some("ops@example.com"),
+            WebServerEngine::Apache,
+        )
+        .await
+        .expect("renew ssl");
+
+        let calls = runner.calls();
+        let (binary, args) = &calls[0];
+        assert_eq!(*binary, AllowedBinary::Certbot);
+        assert!(args.starts_with(&[
+            "certonly".to_string(),
+            "--apache".to_string(),
+            "--cert-name".to_string(),
+            "shop.example.com".to_string(),
+        ]));
+        assert_eq!(args.iter().filter(|a| *a == "-d").count(), 2);
+        assert!(args.contains(&"--expand".to_string()));
+        assert!(args.contains(&"--force-renewal".to_string()));
+        assert!(args.contains(&"--email".to_string()));
+
+        // Email is optional on renewal (existing Certbot account is reused).
+        let runner = SslRecordingRunner::default();
+        renew_ssl_certificate(
+            &runner,
+            "shop.example.com",
+            &["shop.example.com".to_string()],
+            None,
+            WebServerEngine::Nginx,
+        )
+        .await
+        .expect("renew without email");
+        let calls = runner.calls();
+        assert!(!calls[0].1.contains(&"--email".to_string()));
+    }
 
     #[test]
     fn site_isolation_generates_distinct_user_docroot_and_fpm_socket() {

@@ -6,6 +6,7 @@ use axum::Json;
 use red_union_audit::AuditError;
 use red_union_auth::AuthError;
 use red_union_database::DatabaseError;
+use red_union_file_manager::FileError;
 use red_union_job_engine::JobEngineError;
 use red_union_operation_registry::RegistryError;
 use red_union_package_manager::PackageError;
@@ -92,10 +93,35 @@ impl From<PackageError> for ApiError {
     }
 }
 
+impl From<FileError> for ApiError {
+    fn from(err: FileError) -> Self {
+        match err {
+            FileError::InvalidPath(msg) => Self::BadRequest(msg),
+            FileError::DisallowedPath => Self::Forbidden(
+                "Path is outside the allowlisted file roots or contains forbidden traversal."
+                    .to_string(),
+            ),
+            FileError::Protected(msg) => Self::Forbidden(msg),
+            FileError::NotFound(msg) => Self::NotFound(msg),
+            FileError::Conflict(msg) => Self::Conflict(msg),
+            FileError::InvalidInput(msg) => Self::BadRequest(msg),
+            FileError::Unsupported(msg) => Self::BadRequest(msg),
+            FileError::LimitExceeded(msg) => Self::BadRequest(msg),
+            FileError::Io(io_err) => {
+                tracing::error!(error = %io_err, "file manager io error");
+                Self::Internal(
+                    "A filesystem error occurred while processing the request.".to_string(),
+                )
+            }
+        }
+    }
+}
+
 impl From<JobEngineError> for ApiError {
     fn from(err: JobEngineError) -> Self {
         match err {
             JobEngineError::Registry(r) => Self::BadRequest(r.to_string()),
+            JobEngineError::File(f) => Self::from(f),
             JobEngineError::ManifestNotFound(id) => {
                 Self::NotFound(format!("Manifest '{id}' not found."))
             }

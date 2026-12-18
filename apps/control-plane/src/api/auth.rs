@@ -5,10 +5,8 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::Json;
 use chrono::{Duration, Utc};
-use red_union_auth::{
-    hash_password, issue_session_token, verify_password, AuthError, Principal, Role,
-};
-use red_union_security::hash_token;
+use red_union_auth::{hash_password, verify_password, AuthError, Principal, Role};
+use red_union_security::{generate_session_token, hash_token};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -136,7 +134,7 @@ pub async fn login(
     let username: String = row.try_get("username")?;
     let role = Role::parse(&row.try_get::<String, _>("role")?)?;
 
-    let (token, token_hash) = issue_session_token();
+    let (token, token_hash) = generate_session_token();
     let expires_at = (now + Duration::hours(12)).to_rfc3339();
 
     sqlx::query(

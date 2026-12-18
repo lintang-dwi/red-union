@@ -3,11 +3,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use chrono::{DateTime, Duration, Utc};
-use rand::RngCore;
+use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -138,25 +137,10 @@ pub fn verify_password(password: &str, phc_hash: &str) -> Result<(), AuthError> 
         .map_err(|_| AuthError::InvalidCredentials)
 }
 
-/// Issues a new bearer session token and its SHA-256 digest for SQLite storage.
-#[must_use]
-pub fn issue_session_token() -> (String, String) {
-    let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let token = format!("ru_ses_{}", hex_encode(&bytes));
-    let digest = red_union_security::hash_token(&token);
-    (token, digest)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
+/// Upper bound on distinct rate-limit keys tracked in memory before stale
+/// (fully expired) buckets are swept. Protects against unbounded growth from
+/// attacker-controlled keys such as arbitrary usernames or hostnames.
+const MAX_TRACKED_KEYS: usize = 10_000;
 
 /// Sliding-window rate limiter for authentication and enrollment endpoints.
 #[derive(Debug)]
@@ -183,8 +167,16 @@ impl RateLimiter {
             .buckets
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let queue = buckets.entry(key.to_string()).or_default();
         let cutoff = now - self.window;
+
+        // Keys come from untrusted input (usernames, hostnames), so the map must
+        // not grow without bound: once it exceeds the tracking cap, drop every
+        // key whose newest attempt has already fallen out of the window.
+        if buckets.len() > MAX_TRACKED_KEYS {
+            buckets.retain(|_, queue| queue.back().is_some_and(|&newest| newest >= cutoff));
+        }
+
+        let queue = buckets.entry(key.to_string()).or_default();
 
         while let Some(&oldest) = queue.front() {
             if oldest < cutoff {
@@ -207,6 +199,7 @@ impl RateLimiter {
 mod tests {
     use super::{
         hash_password, verify_password, AuthError, Permission, Principal, RateLimiter, Role,
+        MAX_TRACKED_KEYS,
     };
     use chrono::Utc;
 
@@ -267,5 +260,23 @@ mod tests {
             limiter.check("10.0.0.1", now),
             Err(AuthError::RateLimited)
         ));
+    }
+
+    #[test]
+    fn rate_limiter_sweeps_expired_keys_when_tracking_cap_is_exceeded() {
+        let limiter = RateLimiter::new(2, 60);
+        let start = Utc::now();
+        for i in 0..=MAX_TRACKED_KEYS {
+            limiter
+                .check(&format!("host-{i}"), start)
+                .expect("below per-key limit");
+        }
+
+        // Once the cap is exceeded, keys fully outside the window are dropped.
+        let later = start + chrono::Duration::seconds(120);
+        limiter.check("new-host", later).expect("admitted");
+        let buckets = limiter.buckets.lock().expect("lock");
+        assert!(buckets.len() <= MAX_TRACKED_KEYS);
+        assert!(!buckets.contains_key("host-0"));
     }
 }

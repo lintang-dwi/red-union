@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from "vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
+import type { WebsiteRecord } from "@/types/api";
+import SiteModifyModal from "./SiteModifyModal.vue";
 
 type ProjectTab = "php" | "nodejs" | "proxy" | "go" | "python" | "all";
 
@@ -10,6 +12,8 @@ const activeTab = ref<ProjectTab>("php");
 const searchQuery = ref("");
 const categoryFilter = ref("all");
 const showAddModal = ref(false);
+const selectedSite = ref<WebsiteRecord | null>(null);
+const siteModalChanged = ref(false);
 
 const domain = ref("");
 const siteSlug = ref("");
@@ -109,6 +113,19 @@ async function submitCreateWebsite(): Promise<void> {
   }
 }
 
+function openSiteModify(site: WebsiteRecord): void {
+  siteModalChanged.value = false;
+  selectedSite.value = site;
+}
+
+function closeSiteModify(): void {
+  selectedSite.value = null;
+  if (siteModalChanged.value) {
+    siteModalChanged.value = false;
+    void fleet.refreshAll();
+  }
+}
+
 async function runSiteAction(operation: string, parameters: Record<string, unknown>): Promise<void> {
   const target = fleet.targetNodeForAction;
   if (!target) {
@@ -201,7 +218,14 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
         <tbody>
           <tr v-for="site in visibleWebsites" :key="site.id">
             <td>
-              <div class="ru-site-name">{{ site.domain }}</div>
+              <button
+                type="button"
+                class="ru-site-link"
+                :title="`Open site modification for ${site.domain}`"
+                @click="openSiteModify(site)"
+              >
+                {{ site.domain }}
+              </button>
               <div class="ru-mono ru-site-meta">{{ site.document_root }}</div>
             </td>
             <td>
@@ -224,6 +248,13 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
             <td class="ru-mono">0</td>
             <td>
               <div class="ru-row-actions">
+                <button
+                  type="button"
+                  class="ru-btn ru-btn--secondary"
+                  @click="openSiteModify(site)"
+                >
+                  Modify
+                </button>
                 <button
                   type="button"
                   class="ru-btn ru-btn--secondary"
@@ -358,6 +389,14 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
         </form>
       </div>
     </div>
+
+    <SiteModifyModal
+      v-if="selectedSite"
+      :site="selectedSite"
+      :php-versions="installedPhpVersions"
+      @close="closeSiteModify"
+      @changed="siteModalChanged = true"
+    />
   </section>
 </template>
 
@@ -403,6 +442,27 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
 .ru-site-name {
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+.ru-site-link {
+  padding: 0;
+  background: transparent;
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ru-site-link:hover {
+  color: var(--color-brand-primary);
+  text-decoration: underline;
+}
+
+.ru-site-link:focus-visible {
+  outline: 2px solid var(--color-brand-primary);
+  outline-offset: 2px;
 }
 
 .ru-site-meta {

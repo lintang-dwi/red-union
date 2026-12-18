@@ -19,6 +19,7 @@ use red_union_database_manager::{
     create_database, create_user, drop_database, drop_user, install_engine as install_db_engine,
     manage_service as manage_db_service,
 };
+use red_union_file_manager::{self as fm, FileError, FileRoots};
 use red_union_operation_executor::{AllowedBinary, CommandOutput, CommandRunner, CommandSpec};
 use red_union_operation_registry::{ManagedAppId, TypedOperation};
 use red_union_package_manager::{install_manifest, load_manifests_from_dir, remove_manifest};
@@ -27,10 +28,11 @@ use red_union_php_manager::{
     read_php_fpm_logs, update_php_ini, write_pool_config, PhpFpmPoolConfig,
 };
 use red_union_provisioning::{
-    apply_site_quota, configure_sftp_user, create_site_backup, deploy_git_repository,
-    health_check_website, issue_ssl_certificate, provision_website, remove_cron_job,
-    remove_website_configs, renew_ssl_certificate, restore_site_backup, sync_backup_offsite,
-    upsert_cron_job, ProvisioningError, ProvisioningRoots, SiteIsolationSpec,
+    apply_site_config, apply_site_quota, auth_dir_from_env, configure_sftp_user,
+    create_site_backup, deploy_git_repository, health_check_website, issue_ssl_certificate,
+    provision_website, remove_cron_job, remove_website_configs, renew_ssl_certificate,
+    restore_site_backup, sync_backup_offsite, upsert_cron_job, ProvisioningError,
+    ProvisioningRoots, SiteIsolationSpec,
 };
 use red_union_system_adapter::{
     restore_backup, write_with_backup, OsReleaseInfo, SystemAdapterError,
@@ -475,19 +477,48 @@ pub async fn execute_typed_operation(
         }),
         TypedOperation::WebsiteIssueSsl {
             domain,
+            domains,
             email,
             webserver,
+            config,
         } => {
-            let out = issue_ssl_certificate(runner, domain, email, *webserver).await?;
+            // 1) Obtain the certificate with certbot certonly (authenticator only).
+            let out = issue_ssl_certificate(runner, domain, domains, email, *webserver).await?;
+            // 2) Only after Certbot succeeds, render TLS-enabled vhost and reload
+            //    (runs on the Master for local sites and on the Worker for Agent jobs).
+            if let Some(cfg) = config {
+                let mut tls_cfg = (**cfg).clone();
+                tls_cfg.ssl_enabled = true;
+                let roots = ProvisioningRoots::from_env();
+                apply_site_config(runner, &roots, &auth_dir_from_env(), &tls_cfg).await?;
+            }
             Ok(OperationExecutionResult {
-                summary: format!("Issued SSL certificate for '{domain}'"),
+                summary: format!(
+                    "Issued SSL certificate for '{domain}' covering {} domain(s)",
+                    domains.len()
+                ),
                 output: Some(out),
             })
         }
-        TypedOperation::WebsiteRenewSsl { domain } => {
-            let out = renew_ssl_certificate(runner, domain).await?;
+        TypedOperation::WebsiteRenewSsl {
+            domain,
+            domains,
+            email,
+            webserver,
+            config,
+        } => {
+            let engine = webserver.unwrap_or(red_union_operation_registry::WebServerEngine::Nginx);
+            let out =
+                renew_ssl_certificate(runner, domain, domains, email.as_deref(), engine).await?;
+            if let Some(cfg) = config {
+                let roots = ProvisioningRoots::from_env();
+                apply_site_config(runner, &roots, &auth_dir_from_env(), cfg).await?;
+            }
             Ok(OperationExecutionResult {
-                summary: format!("Renewed SSL certificate for '{domain}'"),
+                summary: format!(
+                    "Renewed SSL certificate for '{domain}' covering {} domain(s)",
+                    domains.len()
+                ),
                 output: Some(out),
             })
         }
@@ -866,6 +897,331 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Updated password for database user '{username}'"),
                 output: None,
+            })
+        }
+        TypedOperation::FileWrite {
+            path,
+            content,
+            overwrite,
+            create_parents,
+        } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::write_bytes(
+                &roots,
+                Path::new(path),
+                content.as_bytes(),
+                *overwrite,
+                *create_parents,
+            )?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileMkdir { path } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::create_directory(&roots, Path::new(path))?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileRename { from, to } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::rename_path(&roots, Path::new(from), Path::new(to))?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileCopy { from, to } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::copy_path(&roots, Path::new(from), Path::new(to))?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileMove { from, to } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::move_path(&roots, Path::new(from), Path::new(to))?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileDelete { path, recycle } => {
+            let roots = FileRoots::from_env();
+            let outcome = fm::delete_path(&roots, Path::new(path), *recycle)?;
+            Ok(OperationExecutionResult {
+                summary: outcome.summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileRestore { recycle_id } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::restore_recycle_item(&roots, recycle_id)?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FilePurge { recycle_id } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::purge_recycle_item(&roots, recycle_id)?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileEmptyRecycle { root } => {
+            let roots = FileRoots::from_env();
+            let summary = fm::empty_recycle_bin(&roots, root.as_deref().map(Path::new))?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileChmod {
+            path,
+            mode,
+            recursive,
+        } => {
+            let roots = FileRoots::from_env();
+            let parsed = u32::from_str_radix(mode.trim(), 8)
+                .map_err(|_| FileError::InvalidInput("invalid octal mode".into()))?;
+            let summary = fm::chmod_path(&roots, Path::new(path), parsed, *recursive)?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::FileProtect { path, protected } => {
+            let roots = FileRoots::from_env();
+            let outcome = fm::protect_path(&roots, Path::new(path), *protected)?;
+            Ok(OperationExecutionResult {
+                summary: format!(
+                    "File '{}' is now {} (mode {})",
+                    outcome.path,
+                    if outcome.protected {
+                        "protected"
+                    } else {
+                        "unprotected"
+                    },
+                    outcome.permissions
+                ),
+                output: None,
+            })
+        }
+        TypedOperation::FileCompress {
+            paths,
+            target,
+            format,
+        } => {
+            let roots = FileRoots::from_env();
+            let target_path = roots.confine(Path::new(target))?;
+            if target_path.exists() {
+                return Err(JobEngineError::File(FileError::Conflict(format!(
+                    "archive '{}' already exists",
+                    target
+                ))));
+            }
+            let flag = if format == "tar.gz" { "-czf" } else { "-cf" };
+            let mut args: Vec<String> =
+                vec![flag.into(), target_path.to_string_lossy().into_owned()];
+            for source in paths {
+                let confined = roots.confine(Path::new(source))?;
+                if !confined.exists() {
+                    return Err(JobEngineError::File(FileError::NotFound(source.clone())));
+                }
+                if confined == target_path {
+                    return Err(JobEngineError::File(FileError::InvalidInput(
+                        "archive target cannot also be a source".into(),
+                    )));
+                }
+                let parent = confined
+                    .parent()
+                    .ok_or_else(|| {
+                        JobEngineError::File(FileError::InvalidInput(
+                            "source has no parent directory".into(),
+                        ))
+                    })?
+                    .to_string_lossy()
+                    .into_owned();
+                let name = confined
+                    .file_name()
+                    .ok_or_else(|| {
+                        JobEngineError::File(FileError::InvalidInput(
+                            "cannot archive an allowed filesystem root".into(),
+                        ))
+                    })?
+                    .to_string_lossy()
+                    .into_owned();
+                if name.starts_with('-') {
+                    return Err(JobEngineError::File(FileError::InvalidInput(
+                        "source name must not start with '-'".into(),
+                    )));
+                }
+                args.push("-C".into());
+                args.push(parent);
+                args.push(name);
+            }
+            let spec = CommandSpec {
+                binary: AllowedBinary::Tar,
+                args,
+                timeout: std::time::Duration::from_secs(300),
+            };
+            let out = runner
+                .run(&spec)
+                .await
+                .map_err(|e| JobEngineError::Provisioning(ProvisioningError::Executor(e)))?;
+            if out.exit_code != 0 {
+                return Err(JobEngineError::Provisioning(
+                    ProvisioningError::CommandFailed {
+                        exit_code: out.exit_code,
+                        stderr: out.stderr,
+                    },
+                ));
+            }
+            Ok(OperationExecutionResult {
+                summary: format!("Created archive '{}' ({format})", target),
+                output: Some(out),
+            })
+        }
+        TypedOperation::FileExtract {
+            archive,
+            destination,
+        } => {
+            let roots = FileRoots::from_env();
+            let archive_path = roots.confine(Path::new(archive))?;
+            if !archive_path.is_file() {
+                return Err(JobEngineError::File(FileError::NotFound(archive.clone())));
+            }
+            let dest_path = roots.confine(Path::new(destination))?;
+            std::fs::create_dir_all(&dest_path)
+                .map_err(|e| JobEngineError::SystemAdapter(SystemAdapterError::Io(e)))?;
+            let flag = if archive.ends_with(".tar.gz") {
+                "-xzf"
+            } else {
+                "-xf"
+            };
+            let spec = CommandSpec {
+                binary: AllowedBinary::Tar,
+                args: vec![
+                    flag.into(),
+                    "--no-same-owner".into(),
+                    archive_path.to_string_lossy().into_owned(),
+                    "-C".into(),
+                    dest_path.to_string_lossy().into_owned(),
+                ],
+                timeout: std::time::Duration::from_secs(300),
+            };
+            let out = runner
+                .run(&spec)
+                .await
+                .map_err(|e| JobEngineError::Provisioning(ProvisioningError::Executor(e)))?;
+            if out.exit_code != 0 {
+                return Err(JobEngineError::Provisioning(
+                    ProvisioningError::CommandFailed {
+                        exit_code: out.exit_code,
+                        stderr: out.stderr,
+                    },
+                ));
+            }
+            Ok(OperationExecutionResult {
+                summary: format!("Extracted '{}' into '{}'", archive, destination),
+                output: Some(out),
+            })
+        }
+        TypedOperation::FileRemoteDownload {
+            url,
+            directory,
+            filename,
+        } => {
+            let roots = FileRoots::from_env();
+            let dir = roots.confine(Path::new(directory))?;
+            if !dir.is_dir() {
+                return Err(JobEngineError::File(FileError::NotFound(directory.clone())));
+            }
+            let target = fm::split_confined_target(&roots, &dir, filename)?;
+            if target.exists() {
+                return Err(JobEngineError::File(FileError::Conflict(format!(
+                    "'{filename}' already exists in '{directory}'"
+                ))));
+            }
+            let spec = CommandSpec {
+                binary: AllowedBinary::Curl,
+                args: vec![
+                    "-f".into(),
+                    "-sS".into(),
+                    "-L".into(),
+                    "--proto".into(),
+                    "=http,https".into(),
+                    "--proto-redir".into(),
+                    "=http,https".into(),
+                    "--max-time".into(),
+                    "300".into(),
+                    "--max-filesize".into(),
+                    "536870912".into(),
+                    "-o".into(),
+                    target.to_string_lossy().into_owned(),
+                    url.clone(),
+                ],
+                timeout: std::time::Duration::from_secs(310),
+            };
+            let out = runner
+                .run(&spec)
+                .await
+                .map_err(|e| JobEngineError::Provisioning(ProvisioningError::Executor(e)))?;
+            if out.exit_code != 0 {
+                return Err(JobEngineError::Provisioning(
+                    ProvisioningError::CommandFailed {
+                        exit_code: out.exit_code,
+                        stderr: out.stderr,
+                    },
+                ));
+            }
+            Ok(OperationExecutionResult {
+                summary: format!("Downloaded '{url}' to '{directory}/{filename}'"),
+                output: Some(out),
+            })
+        }
+        TypedOperation::WebsiteSyncConfig { config } => {
+            let roots = ProvisioningRoots::from_env();
+            let summary = apply_site_config(runner, &roots, &auth_dir_from_env(), config).await?;
+            Ok(OperationExecutionResult {
+                summary,
+                output: None,
+            })
+        }
+        TypedOperation::WebsiteComposerInstall { site_slug, no_dev } => {
+            let docroot = format!("/var/www/red-union/{site_slug}/public_html");
+            let mut args: Vec<String> = vec!["install".into(), "--no-interaction".into()];
+            if *no_dev {
+                args.push("--no-dev".into());
+            }
+            args.push("--working-dir".into());
+            args.push(docroot);
+            let spec = CommandSpec {
+                binary: AllowedBinary::Composer,
+                args,
+                timeout: std::time::Duration::from_secs(300),
+            };
+            let out = runner
+                .run(&spec)
+                .await
+                .map_err(|e| JobEngineError::Provisioning(ProvisioningError::Executor(e)))?;
+            if out.exit_code != 0 {
+                return Err(JobEngineError::Provisioning(
+                    ProvisioningError::CommandFailed {
+                        exit_code: out.exit_code,
+                        stderr: out.stderr,
+                    },
+                ));
+            }
+            Ok(OperationExecutionResult {
+                summary: format!("Composer install completed for '{site_slug}' (no_dev={no_dev})"),
+                output: Some(out),
             })
         }
     }

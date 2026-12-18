@@ -1,5 +1,6 @@
 use red_union_core::JobState;
 use red_union_database_manager::DbManagerError;
+use red_union_file_manager::FileError;
 use red_union_operation_registry::RegistryError;
 use red_union_package_manager::PackageError;
 use red_union_php_manager::PhpError;
@@ -35,6 +36,9 @@ pub enum JobEngineError {
 
     #[error("system adapter error: {0}")]
     SystemAdapter(#[from] SystemAdapterError),
+
+    #[error("file manager error: {0}")]
+    File(#[from] FileError),
 
     #[error("application configuration validation failed: {0}")]
     ConfigValidationFailed(String),

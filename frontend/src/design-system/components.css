@@ -41,6 +41,15 @@
   background: var(--color-brand-active);
 }
 
+.ru-btn--danger {
+  background: var(--color-brand-active);
+  color: #ffffff;
+}
+
+.ru-btn--danger:hover:not(:disabled) {
+  background: var(--color-brand-primary);
+}
+
 .ru-btn--secondary {
   background: var(--color-surface);
   border-color: var(--color-border-strong);
@@ -194,6 +203,45 @@
   font-size: 14px;
   line-height: 20px;
   color: var(--color-text-secondary);
+}
+
+/* Form Controls */
+.ru-input,
+.ru-select,
+.ru-textarea {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+textarea.ru-input,
+.ru-textarea {
+  min-height: 96px;
+  padding: var(--space-2) var(--space-3);
+  line-height: 1.5;
+}
+
+.ru-input.ru-mono,
+.ru-select.ru-mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.ru-input::placeholder,
+.ru-textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+.ru-input:disabled,
+.ru-select:disabled,
+.ru-textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 @media (max-width: 1023px) {

@@ -7,6 +7,7 @@ use axum::http::{HeaderValue, Method};
 use axum::Router;
 use ed25519_dalek::SigningKey;
 use red_union_auth::RateLimiter;
+use red_union_file_manager::FileRoots;
 use red_union_job_engine::JobEventBus;
 use red_union_operation_executor::{CommandRunner, OsCommandRunner};
 use red_union_security::{generate_keypair, ReplayGuard};
@@ -38,6 +39,7 @@ pub struct AppState {
     pub os_info: OsReleaseInfo,
     pub runner: Arc<dyn CommandRunner>,
     pub ephemeral_job_params: EphemeralJobParamsStore,
+    pub file_roots: FileRoots,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
             ephemeral_job_params: Arc::new(tokio::sync::RwLock::new(
                 std::collections::HashMap::new(),
             )),
+            file_roots: FileRoots::from_env(),
         }
     }
 

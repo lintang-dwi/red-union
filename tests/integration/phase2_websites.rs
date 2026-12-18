@@ -111,6 +111,10 @@ async fn provisions_isolated_site_with_nginx_php_fpm_pool_and_ssl() {
     let ssl_out = issue_ssl_certificate(
         &runner,
         "shop.example.com",
+        &[
+            "shop.example.com".to_string(),
+            "www.shop.example.com".to_string(),
+        ],
         "ops@example.com",
         WebServerEngine::Nginx,
     )
@@ -129,9 +133,16 @@ async fn provisions_isolated_site_with_nginx_php_fpm_pool_and_ssl() {
         assert!(calls
             .iter()
             .any(|(b, a)| *b == AllowedBinary::Nginx && a == &vec!["-t".to_string()]));
-        assert!(calls
-            .iter()
-            .any(|(b, a)| *b == AllowedBinary::Certbot && a.contains(&"--nginx".to_string())));
+        assert!(calls.iter().any(|(b, a)| {
+            *b == AllowedBinary::Certbot
+                && a.first().map(String::as_str) == Some("certonly")
+                && a.contains(&"--nginx".to_string())
+                && a.contains(&"--cert-name".to_string())
+                && a.contains(&"shop.example.com".to_string())
+                && a.contains(&"www.shop.example.com".to_string())
+                && a.contains(&"--keep-until-expiring".to_string())
+                && a.contains(&"--expand".to_string())
+        }));
     }
 
     remove_website_configs(&runner, &roots, &spec, WebServerEngine::Nginx)

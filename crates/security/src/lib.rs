@@ -162,15 +162,28 @@ impl ReplayGuard {
     }
 }
 
+/// Generates a high-entropy token with `prefix` and its SHA-256 hex digest.
+/// Only the digest should be stored in SQLite; the raw token is shown once.
+fn generate_prefixed_token(prefix: &str) -> (String, String) {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let token = format!("{prefix}{}", hex::encode(bytes));
+    let digest = hash_token(&token);
+    (token, digest)
+}
+
 /// Generates a high-entropy single-use enrollment token and its SHA-256 hex digest.
 /// Only the digest should be stored in SQLite; the raw token is shown once.
 #[must_use]
 pub fn generate_enrollment_token() -> (String, String) {
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
-    let token = format!("ru_enr_{}", hex::encode(bytes));
-    let digest = hash_token(&token);
-    (token, digest)
+    generate_prefixed_token("ru_enr_")
+}
+
+/// Generates a high-entropy bearer session token and its SHA-256 hex digest.
+/// Only the digest should be stored in SQLite; the raw token is shown once.
+#[must_use]
+pub fn generate_session_token() -> (String, String) {
+    generate_prefixed_token("ru_ses_")
 }
 
 /// Computes SHA-256 hex digest of an enrollment or session token.
