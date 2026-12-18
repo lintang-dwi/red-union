@@ -204,7 +204,7 @@ pub async fn provision_website(
 
     let chmod = CommandSpec {
         binary: AllowedBinary::Chmod,
-        args: vec!["0750".into(), site_dir.to_string_lossy().into_owned()],
+        args: vec!["0751".into(), site_dir.to_string_lossy().into_owned()],
         timeout: Duration::from_secs(15),
     };
     run_checked(runner, &chmod).await?;
@@ -646,6 +646,298 @@ async fn run_checked(
     Ok(out)
 }
 
+async fn find_nginx_vhost_for_slug(
+    nginx_sites_dir: &Path,
+    site_slug: &str,
+) -> Result<(PathBuf, String), ProvisioningError> {
+    let root_marker = format!("root /var/www/red-union/{site_slug}/public_html;");
+    let entries =
+        std::fs::read_dir(nginx_sites_dir).map_err(|e| ProvisioningError::CommandFailed {
+            exit_code: -1,
+            stderr: e.to_string(),
+        })?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("conf") {
+            continue;
+        }
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if content.contains(&root_marker) {
+                return Ok((path, content));
+            }
+        }
+    }
+    Err(ProvisioningError::CommandFailed {
+        exit_code: -1,
+        stderr: format!("nginx vhost not found for site '{site_slug}'"),
+    })
+}
+
+async fn validate_and_reload_nginx(runner: &dyn CommandRunner) -> Result<(), ProvisioningError> {
+    let test_spec = CommandSpec {
+        binary: AllowedBinary::Nginx,
+        args: vec!["-t".into()],
+        timeout: Duration::from_secs(15),
+    };
+    let test_out = runner.run(&test_spec).await?;
+    if test_out.exit_code != 0 {
+        return Err(ProvisioningError::CommandFailed {
+            exit_code: test_out.exit_code,
+            stderr: test_out.stderr,
+        });
+    }
+    let reload_spec = CommandSpec {
+        binary: AllowedBinary::Systemctl,
+        args: vec!["reload".into(), "nginx".into()],
+        timeout: Duration::from_secs(20),
+    };
+    let reload_out = runner.run(&reload_spec).await?;
+    if reload_out.exit_code != 0 {
+        return Err(ProvisioningError::CommandFailed {
+            exit_code: reload_out.exit_code,
+            stderr: reload_out.stderr,
+        });
+    }
+    Ok(())
+}
+
+static ALIAS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn normalize_domain_name(domain: &str) -> String {
+    domain.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn check_domain_ownership_conflict(
+    nginx_sites_dir: &Path,
+    normalized_alias: &str,
+) -> Result<(), ProvisioningError> {
+    let entries =
+        std::fs::read_dir(nginx_sites_dir).map_err(|e| ProvisioningError::CommandFailed {
+            exit_code: -1,
+            stderr: e.to_string(),
+        })?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("conf") {
+            continue;
+        }
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("server_name ") && trimmed.ends_with(';') {
+                    let inner = trimmed
+                        .trim_start_matches("server_name ")
+                        .trim_end_matches(';');
+                    for name in inner.split_whitespace() {
+                        if normalize_domain_name(name) == normalized_alias {
+                            return Err(ProvisioningError::CommandFailed {
+                                exit_code: -1,
+                                stderr: format!(
+                                    "domain '{normalized_alias}' is already owned by another website or already configured"
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds a domain alias to an existing Nginx site vhost, validates with `nginx -t`, and reloads Nginx.
+pub async fn add_website_alias(
+    runner: &dyn CommandRunner,
+    nginx_sites_dir: &Path,
+    site_slug: &str,
+    alias_domain: &str,
+) -> Result<String, ProvisioningError> {
+    let normalized_alias = normalize_domain_name(alias_domain);
+    let (vhost_path, prev_content) = find_nginx_vhost_for_slug(nginx_sites_dir, site_slug).await?;
+    {
+        let _guard = ALIAS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        check_domain_ownership_conflict(nginx_sites_dir, &normalized_alias)?;
+        let mut updated = String::with_capacity(prev_content.len() + alias_domain.len() + 2);
+        let mut changed = false;
+
+        for line in prev_content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("server_name ") && trimmed.ends_with(';') {
+                let inner = trimmed
+                    .trim_start_matches("server_name ")
+                    .trim_end_matches(';');
+                let mut names: Vec<&str> = inner.split_whitespace().collect();
+                if !names.contains(&alias_domain) {
+                    names.push(alias_domain);
+                    changed = true;
+                }
+                updated.push_str("    server_name ");
+                updated.push_str(&names.join(" "));
+                updated.push_str(";\n");
+            } else {
+                updated.push_str(line);
+                updated.push('\n');
+            }
+        }
+
+        if !changed {
+            return Ok(format!(
+                "alias '{alias_domain}' already present in {}",
+                vhost_path.display()
+            ));
+        }
+
+        let tmp_path = vhost_path.with_extension("conf.ru-tmp");
+        std::fs::write(&tmp_path, &updated).map_err(|e| ProvisioningError::CommandFailed {
+            exit_code: -1,
+            stderr: e.to_string(),
+        })?;
+        std::fs::rename(&tmp_path, &vhost_path).map_err(|e| ProvisioningError::CommandFailed {
+            exit_code: -1,
+            stderr: e.to_string(),
+        })?;
+    }
+
+    if let Err(err) = validate_and_reload_nginx(runner).await {
+        let _ = std::fs::write(&vhost_path, &prev_content);
+        return Err(err);
+    }
+
+    Ok(format!(
+        "added alias '{alias_domain}' to {} and reloaded nginx",
+        vhost_path.display()
+    ))
+}
+
+/// Removes a domain alias from an existing Nginx site vhost, validates with `nginx -t`, and reloads Nginx.
+pub async fn remove_website_alias(
+    runner: &dyn CommandRunner,
+    nginx_sites_dir: &Path,
+    site_slug: &str,
+    alias_domain: &str,
+) -> Result<String, ProvisioningError> {
+    let (vhost_path, prev_content) = find_nginx_vhost_for_slug(nginx_sites_dir, site_slug).await?;
+    let mut updated = String::with_capacity(prev_content.len());
+    let mut changed = false;
+
+    for line in prev_content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("server_name ") && trimmed.ends_with(';') {
+            let inner = trimmed
+                .trim_start_matches("server_name ")
+                .trim_end_matches(';');
+            let names: Vec<&str> = inner
+                .split_whitespace()
+                .filter(|n| *n != alias_domain)
+                .collect();
+            if names.len() != inner.split_whitespace().count() {
+                changed = true;
+            }
+            updated.push_str("    server_name ");
+            updated.push_str(&names.join(" "));
+            updated.push_str(";\n");
+        } else {
+            updated.push_str(line);
+            updated.push('\n');
+        }
+    }
+
+    if !changed {
+        return Ok(format!(
+            "alias '{alias_domain}' not present in {}",
+            vhost_path.display()
+        ));
+    }
+
+    let tmp_path = vhost_path.with_extension("conf.ru-tmp");
+    std::fs::write(&tmp_path, &updated).map_err(|e| ProvisioningError::CommandFailed {
+        exit_code: -1,
+        stderr: e.to_string(),
+    })?;
+    std::fs::rename(&tmp_path, &vhost_path).map_err(|e| ProvisioningError::CommandFailed {
+        exit_code: -1,
+        stderr: e.to_string(),
+    })?;
+
+    if let Err(err) = validate_and_reload_nginx(runner).await {
+        let _ = std::fs::write(&vhost_path, &prev_content);
+        return Err(err);
+    }
+
+    Ok(format!(
+        "removed alias '{alias_domain}' from {} and reloaded nginx",
+        vhost_path.display()
+    ))
+}
+
+/// Suspends a website by moving its Nginx vhost out of `sites-enabled` into `/opt/red-union/vhost/nginx/`, validating, and reloading Nginx.
+pub async fn suspend_website_vhost(
+    runner: &dyn CommandRunner,
+    nginx_sites_dir: &Path,
+    site_slug: &str,
+) -> Result<String, ProvisioningError> {
+    if let Ok((vhost_path, _)) = find_nginx_vhost_for_slug(nginx_sites_dir, site_slug).await {
+        let suspended_dir = Path::new("/opt/red-union/vhost/nginx");
+        let _ = std::fs::create_dir_all(suspended_dir);
+        let file_name = vhost_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("site.conf");
+        let suspended_path = suspended_dir.join(format!("{file_name}.suspended"));
+        std::fs::rename(&vhost_path, &suspended_path).map_err(|e| {
+            ProvisioningError::CommandFailed {
+                exit_code: -1,
+                stderr: e.to_string(),
+            }
+        })?;
+        if let Err(err) = validate_and_reload_nginx(runner).await {
+            let _ = std::fs::rename(&suspended_path, &vhost_path);
+            return Err(err);
+        }
+        return Ok(format!("suspended vhost {}", vhost_path.display()));
+    }
+    Ok(format!("website '{site_slug}' already suspended"))
+}
+
+/// Unsuspends a website by restoring its Nginx vhost from `/opt/red-union/vhost/nginx/` to `sites-enabled`, validating, and reloading Nginx.
+pub async fn unsuspend_website_vhost(
+    runner: &dyn CommandRunner,
+    nginx_sites_dir: &Path,
+    site_slug: &str,
+) -> Result<String, ProvisioningError> {
+    let root_marker = format!("root /var/www/red-union/{site_slug}/public_html;");
+    let suspended_dir = Path::new("/opt/red-union/vhost/nginx");
+    if let Ok(entries) = std::fs::read_dir(suspended_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.to_string_lossy().ends_with(".conf.suspended") {
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    if content.contains(&root_marker) {
+                        let file_name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("site.conf.suspended")
+                            .trim_end_matches(".suspended");
+                        let active_path = nginx_sites_dir.join(file_name);
+                        std::fs::rename(&path, &active_path).map_err(|e| {
+                            ProvisioningError::CommandFailed {
+                                exit_code: -1,
+                                stderr: e.to_string(),
+                            }
+                        })?;
+                        if let Err(err) = validate_and_reload_nginx(runner).await {
+                            let _ = std::fs::rename(&active_path, &path);
+                            return Err(err);
+                        }
+                        return Ok(format!("unsuspended vhost {}", active_path.display()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(format!("website '{site_slug}' already active"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{render_nginx_vhost, render_php_fpm_pool, SiteIsolationSpec};
@@ -668,5 +960,72 @@ mod tests {
 
         let pool = render_php_fpm_pool(&s1).expect("pool");
         assert!(pool.contains("user = ru_alpha_site"));
+    }
+
+    #[test]
+    fn domain_ownership_enforces_uniqueness_normalization_and_release() {
+        use super::{check_domain_ownership_conflict, normalize_domain_name};
+
+        let dir = std::env::temp_dir().join(format!("ru-own-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        std::fs::write(
+            dir.join("a.conf"),
+            "server {\n    server_name alpha.example.test alpha-alias.example.test;\n    root /var/www/red-union/alpha_site/public_html;\n}\n",
+        )
+        .expect("write a.conf");
+        std::fs::write(
+            dir.join("b.conf"),
+            "server {\n    server_name beta.example.test;\n    root /var/www/red-union/beta_site/public_html;\n}\n",
+        )
+        .expect("write b.conf");
+
+        // 1. Unowned domain is allowed
+        assert!(check_domain_ownership_conflict(
+            &dir,
+            &normalize_domain_name("fresh.example.test")
+        )
+        .is_ok());
+
+        // 2. Main domain of another site is rejected
+        assert!(check_domain_ownership_conflict(
+            &dir,
+            &normalize_domain_name("alpha.example.test")
+        )
+        .is_err());
+
+        // 3. Alias of another site is rejected
+        assert!(check_domain_ownership_conflict(
+            &dir,
+            &normalize_domain_name("alpha-alias.example.test")
+        )
+        .is_err());
+
+        // 4. Case-insensitive and trailing-dot normalization are rejected
+        assert!(check_domain_ownership_conflict(
+            &dir,
+            &normalize_domain_name("ALPHA.EXAMPLE.TEST.")
+        )
+        .is_err());
+        assert!(check_domain_ownership_conflict(
+            &dir,
+            &normalize_domain_name("Alpha-Alias.Example.Test.")
+        )
+        .is_err());
+
+        // 5. Removing alias from a.conf frees the domain
+        std::fs::write(
+            dir.join("a.conf"),
+            "server {\n    server_name alpha.example.test;\n    root /var/www/red-union/alpha_site/public_html;\n}\n",
+        )
+        .expect("update a.conf");
+        assert!(check_domain_ownership_conflict(
+            &dir,
+            &normalize_domain_name("alpha-alias.example.test")
+        )
+        .is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

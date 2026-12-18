@@ -80,6 +80,59 @@ pub async fn record_event(
     let sanitized = sanitize_json(raw_params);
     let sanitized_str = serde_json::to_string(&sanitized)?;
 
+    let mut attempt = 0u32;
+    loop {
+        match try_record_event_tx(
+            pool,
+            id,
+            created_at,
+            actor,
+            node_id,
+            operation,
+            &sanitized_str,
+            outcome,
+            details,
+        )
+        .await
+        {
+            Ok(()) => break,
+            Err(err) if is_sqlite_busy(&err) && attempt < 5 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(15 * u64::from(attempt)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    Ok(AuditEvent {
+        id,
+        actor: actor.to_string(),
+        node_id,
+        operation: operation.to_string(),
+        sanitized_params: sanitized,
+        outcome: outcome.to_string(),
+        details: details.map(str::to_string),
+        created_at,
+    })
+}
+
+fn is_sqlite_busy(err: &AuditError) -> bool {
+    let msg = err.to_string();
+    msg.contains("database is locked") || msg.contains("SQLITE_BUSY")
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_record_event_tx(
+    pool: &SqlitePool,
+    id: Uuid,
+    created_at: DateTime<Utc>,
+    actor: &str,
+    node_id: Option<Uuid>,
+    operation: &str,
+    sanitized_str: &str,
+    outcome: &str,
+    details: Option<&str>,
+) -> Result<(), AuditError> {
     let mut tx = pool.begin().await?;
     let prev: Option<(String,)> =
         sqlx::query_as("SELECT row_hash FROM audit_events ORDER BY rowid DESC LIMIT 1")
@@ -97,7 +150,7 @@ pub async fn record_event(
         actor,
         node_id.map(|u| u.to_string()).as_deref(),
         operation,
-        &sanitized_str,
+        sanitized_str,
         outcome,
     );
 
@@ -109,7 +162,7 @@ pub async fn record_event(
     .bind(actor)
     .bind(node_id.map(|u| u.to_string()))
     .bind(operation)
-    .bind(&sanitized_str)
+    .bind(sanitized_str)
     .bind(outcome)
     .bind(details)
     .bind(&created_str)
@@ -118,17 +171,7 @@ pub async fn record_event(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-
-    Ok(AuditEvent {
-        id,
-        actor: actor.to_string(),
-        node_id,
-        operation: operation.to_string(),
-        sanitized_params: sanitized,
-        outcome: outcome.to_string(),
-        details: details.map(str::to_string),
-        created_at,
-    })
+    Ok(())
 }
 
 /// Lists recent audit events newest first.
