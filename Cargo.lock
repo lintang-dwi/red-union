@@ -1581,6 +1581,7 @@ dependencies = [
 name = "red-union-monitoring"
 version = "0.1.0"
 dependencies = [
+ "red-union-operation-executor",
  "serde",
  "sqlx",
  "thiserror",

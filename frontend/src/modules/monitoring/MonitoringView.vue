@@ -19,7 +19,6 @@ async function loadSnapshots(): Promise<void> {
   }
   abortCtrl?.abort();
   abortCtrl = new AbortController();
-  errorMsg.value = null;
   try {
     const body = await controlPlaneApi.getMonitoring(fleet.authToken, abortCtrl.signal);
     snapshots.value = body.snapshots;
@@ -52,13 +51,22 @@ async function dispatchInfra(
   }
 }
 
+function pct(used: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.min(100, Math.round((used / total) * 100));
+}
+
+function meterTone(p: number): string {
+  if (p >= 90) return "ru-meter__fill--crit";
+  if (p >= 75) return "ru-meter__fill--warn";
+  return "";
+}
+
 onMounted(() => {
   void loadSnapshots();
 });
 
-watch(() => fleet.authToken, () => {
-  void loadSnapshots();
-});
+watch(() => fleet.authToken, () => void loadSnapshots());
 
 onBeforeUnmount(() => {
   abortCtrl?.abort();
@@ -69,105 +77,159 @@ onBeforeUnmount(() => {
   <section class="ru-page">
     <header class="ru-page__header">
       <div>
-        <h1 class="ru-page-title">Monitoring & Infrastructure</h1>
+        <h1 class="ru-page-title">Monitoring</h1>
         <p class="ru-page-subtitle">
-          Fleet resource snapshots, threshold alerts, UFW firewall rules, storage inspection, and optional Docker status.
+          Fleet resource snapshots, threshold alerts, firewall rules, and storage inspection.
         </p>
       </div>
       <button type="button" class="ru-btn ru-btn--secondary" @click="loadSnapshots">
-        Refresh Metrics
+        Refresh metrics
       </button>
     </header>
 
-    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
+    <div v-if="feedback" class="ru-feedback" role="status">{{ feedback }}</div>
     <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
 
-    <div v-if="snapshots.length === 0" class="ru-state-box">
-      <p class="ru-state-box__title">No monitoring snapshots recorded</p>
-      <p class="ru-state-box__desc">
-        Snapshots appear once the Master node is registered and enrolled Agents send RUAP heartbeats.
-      </p>
-    </div>
+    <section class="ru-surface ru-panel">
+      <div class="ru-panel__header">
+        <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Resource snapshots</h2>
+      </div>
 
-    <div v-else class="ru-table-wrap">
-      <table class="ru-table">
-        <thead>
-          <tr>
-            <th>Node</th>
-            <th>CPU</th>
-            <th>Memory</th>
-            <th>Disk</th>
-            <th>Alerts</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="s in snapshots" :key="s.node_id">
-            <td class="ru-mono">
-              <strong>{{ s.hostname }}</strong> ({{ s.role }})
-            </td>
-            <td class="ru-mono">{{ s.cpu_usage_pct.toFixed(1) }}%</td>
-            <td class="ru-mono">{{ s.memory_used_mb }} / {{ s.memory_total_mb }} MB</td>
-            <td class="ru-mono">{{ s.disk_used_gb }} / {{ s.disk_total_gb }} GB</td>
-            <td>
-              <span v-if="s.alerts.length === 0" class="ru-badge ru-badge--healthy">
-                Healthy
-              </span>
-              <span v-else class="ru-badge ru-badge--critical">
-                {{ s.alerts.join("; ") }}
-              </span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+      <div v-if="snapshots.length === 0" class="ru-state-box ru-state-box--flush">
+        <p class="ru-state-box__title">No monitoring snapshots recorded</p>
+        <p class="ru-state-box__desc">
+          Snapshots appear once the Master node is registered and enrolled Agents send RUAP heartbeats.
+        </p>
+      </div>
 
-    <div class="ru-forms-grid">
+      <div v-else class="ru-table-wrap ru-table-wrap--flush">
+        <table class="ru-table">
+          <thead>
+            <tr>
+              <th>Node</th>
+              <th>CPU</th>
+              <th>Memory</th>
+              <th>Disk</th>
+              <th>Alerts</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in snapshots" :key="s.node_id">
+              <td class="ru-mono">
+                <strong>{{ s.hostname }}</strong>
+                <span class="ru-badge ru-badge--role-agent ru-role-inline">{{ s.role.toUpperCase() }}</span>
+              </td>
+              <td>
+                <div class="ru-meter">
+                  <div class="ru-meter__track">
+                    <div
+                      class="ru-meter__fill"
+                      :class="meterTone(s.cpu_usage_pct)"
+                      :style="{ width: Math.min(100, s.cpu_usage_pct) + '%' }"
+                    />
+                  </div>
+                  <span class="ru-meter__value">{{ s.cpu_usage_pct.toFixed(1) }}%</span>
+                </div>
+              </td>
+              <td>
+                <div class="ru-meter">
+                  <div class="ru-meter__track">
+                    <div
+                      class="ru-meter__fill"
+                      :class="meterTone(pct(s.memory_used_mb, s.memory_total_mb))"
+                      :style="{ width: pct(s.memory_used_mb, s.memory_total_mb) + '%' }"
+                    />
+                  </div>
+                  <span class="ru-meter__value">{{ pct(s.memory_used_mb, s.memory_total_mb) }}%</span>
+                </div>
+                <div class="ru-meta">{{ s.memory_used_mb }} / {{ s.memory_total_mb }} MB</div>
+              </td>
+              <td>
+                <div class="ru-meter">
+                  <div class="ru-meter__track">
+                    <div
+                      class="ru-meter__fill"
+                      :class="meterTone(pct(s.disk_used_gb, s.disk_total_gb))"
+                      :style="{ width: pct(s.disk_used_gb, s.disk_total_gb) + '%' }"
+                    />
+                  </div>
+                  <span class="ru-meter__value">{{ pct(s.disk_used_gb, s.disk_total_gb) }}%</span>
+                </div>
+                <div class="ru-meta">{{ s.disk_used_gb }} / {{ s.disk_total_gb }} GB</div>
+              </td>
+              <td>
+                <span v-if="s.alerts.length === 0" class="ru-badge ru-badge--healthy">
+                  <span class="ru-badge__dot" aria-hidden="true" />
+                  Healthy
+                </span>
+                <span v-else class="ru-badge ru-badge--critical">
+                  <span class="ru-badge__dot" aria-hidden="true" />
+                  {{ s.alerts.join("; ") }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="ru-grid">
       <form
-        class="ru-surface ru-card"
+        class="ru-surface ru-panel"
         @submit.prevent="dispatchInfra('firewall.allow_port', { port: fwPort, protocol: fwProtocol })"
       >
-        <h2 class="ru-section-title">Firewall (UFW)</h2>
-        <div class="ru-card__row">
-          <input
-            v-model.number="fwPort"
-            type="number"
-            min="1"
-            max="65535"
-            class="ru-input"
-            aria-label="Port"
-          />
-          <select v-model="fwProtocol" class="ru-input" aria-label="Protocol">
-            <option value="tcp">TCP</option>
-            <option value="udp">UDP</option>
-          </select>
-          <button type="submit" class="ru-btn ru-btn--primary">Allow Port</button>
-          <button
-            type="button"
-            class="ru-btn ru-btn--secondary"
-            @click="dispatchInfra('firewall.deny_port', { port: fwPort, protocol: fwProtocol })"
-          >
-            Deny Port
-          </button>
+        <div class="ru-panel__header">
+          <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Firewall (UFW)</h2>
+        </div>
+        <div class="ru-panel__body">
+          <div class="ru-form-grid">
+            <div class="ru-field">
+              <label class="ru-field__label" for="fw-port">Port</label>
+              <input id="fw-port" v-model.number="fwPort" type="number" min="1" max="65535" class="ru-input ru-mono" />
+            </div>
+            <div class="ru-field">
+              <label class="ru-field__label" for="fw-protocol">Protocol</label>
+              <select id="fw-protocol" v-model="fwProtocol" class="ru-select">
+                <option value="tcp">TCP</option>
+                <option value="udp">UDP</option>
+              </select>
+            </div>
+          </div>
+          <div class="ru-row-actions">
+            <button type="submit" class="ru-btn ru-btn--primary">Allow port</button>
+            <button
+              type="button"
+              class="ru-btn ru-btn--secondary"
+              @click="dispatchInfra('firewall.deny_port', { port: fwPort, protocol: fwProtocol })"
+            >
+              Deny port
+            </button>
+          </div>
         </div>
       </form>
 
-      <div class="ru-surface ru-card">
-        <h2 class="ru-section-title">Storage & Optional Docker</h2>
-        <div class="ru-card__row">
-          <button
-            type="button"
-            class="ru-btn ru-btn--dark"
-            @click="dispatchInfra('storage.inspect', {})"
-          >
-            Inspect Storage (df -h)
-          </button>
-          <button
-            type="button"
-            class="ru-btn ru-btn--secondary"
-            @click="dispatchInfra('docker.status', {})"
-          >
-            Check Docker Status
-          </button>
+      <div class="ru-surface ru-panel">
+        <div class="ru-panel__header">
+          <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Storage &amp; Docker</h2>
+        </div>
+        <div class="ru-panel__body">
+          <p class="ru-meta">Runs <span class="ru-mono">df -h</span> or a Docker status check on the selected node as an audited job.</p>
+          <div class="ru-row-actions">
+            <button
+              type="button"
+              class="ru-btn ru-btn--dark"
+              @click="dispatchInfra('storage.inspect', {})"
+            >
+              Inspect storage
+            </button>
+            <button
+              type="button"
+              class="ru-btn ru-btn--secondary"
+              @click="dispatchInfra('docker.status', {})"
+            >
+              Check Docker status
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -175,57 +237,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.ru-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.ru-page__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.ru-forms-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-
-.ru-card {
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.ru-card__row {
-  display: flex;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.ru-input {
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-family: var(--font-sans);
-  font-size: 14px;
-}
-
-.ru-feedback {
-  padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--color-status-healthy);
-}
-
-@media (max-width: 900px) {
-  .ru-forms-grid {
-    grid-template-columns: 1fr;
-  }
+.ru-role-inline {
+  margin-left: var(--space-2);
 }
 </style>

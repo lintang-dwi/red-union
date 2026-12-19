@@ -116,21 +116,22 @@ async fn install_ioncube_loader(
     let tmp_tar = "/tmp/red-union-ioncube.tar.gz";
     let dest_dir = "/opt/red-union/php/ioncube";
 
-    let dl = tokio::process::Command::new("curl")
-        .args(["-fsSL", "-o", tmp_tar, &url])
-        .output()
+    let dl_spec = CommandSpec {
+        binary: AllowedBinary::Curl,
+        args: vec!["-fsSL".into(), "-o".into(), tmp_tar.into(), url],
+        timeout: Duration::from_secs(120),
+    };
+    let dl = runner
+        .run(&dl_spec)
         .await
         .map_err(|e| PhpError::CommandFailed {
             exit_code: -1,
             stderr: format!("failed to download ionCube loader: {e}"),
         })?;
-    if !dl.status.success() {
+    if dl.exit_code != 0 {
         return Err(PhpError::CommandFailed {
-            exit_code: dl.status.code().unwrap_or(-1),
-            stderr: format!(
-                "ionCube download failed: {}",
-                String::from_utf8_lossy(&dl.stderr)
-            ),
+            exit_code: dl.exit_code,
+            stderr: format!("ionCube download failed: {}", dl.stderr),
         });
     }
 
@@ -142,28 +143,32 @@ async fn install_ioncube_loader(
         })?;
 
     let member = format!("ioncube/ioncube_loader_lin_{version}.so");
-    let extract = tokio::process::Command::new("tar")
-        .args([
-            "-xzf",
-            tmp_tar,
-            "-C",
-            dest_dir,
-            "--strip-components=1",
-            &member,
-        ])
-        .output()
+    let extract_spec = CommandSpec {
+        binary: AllowedBinary::Tar,
+        args: vec![
+            "-xzf".into(),
+            tmp_tar.into(),
+            "-C".into(),
+            dest_dir.into(),
+            "--strip-components=1".into(),
+            member,
+        ],
+        timeout: Duration::from_secs(60),
+    };
+    let extract = runner
+        .run(&extract_spec)
         .await
         .map_err(|e| PhpError::CommandFailed {
             exit_code: -1,
             stderr: format!("failed to extract ionCube loader: {e}"),
         })?;
     let _ = tokio::fs::remove_file(tmp_tar).await;
-    if !extract.status.success() {
+    if extract.exit_code != 0 {
         return Err(PhpError::CommandFailed {
-            exit_code: extract.status.code().unwrap_or(-1),
+            exit_code: extract.exit_code,
             stderr: format!(
                 "ionCube extract failed for PHP {version}: {}",
-                String::from_utf8_lossy(&extract.stderr)
+                extract.stderr
             ),
         });
     }

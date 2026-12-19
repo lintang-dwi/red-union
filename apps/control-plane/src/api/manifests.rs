@@ -5,8 +5,10 @@ use axum::Json;
 use red_union_audit::AuditEvent;
 use red_union_auth::Permission;
 use red_union_core::NodeRole;
+use red_union_operation_executor::{AllowedBinary, CommandSpec};
 use red_union_package_manager::{load_manifests_from_dir, PackageManifest};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::api::auth::AuthUser;
@@ -63,15 +65,15 @@ pub async fn get_installed_software(
 
     let manifests = load_manifests_from_dir(&state.manifests_dir)?;
     let (installed_pkgs, host_discovery_supported) = if target.role == NodeRole::Master {
-        match tokio::process::Command::new("dpkg-query")
-            .args(["-W", "-f=${Package}\t${Status}\n"])
-            .output()
-            .await
-        {
-            Ok(output) if output.status.success() => {
-                let stdout = String::from_utf8_lossy(&output.stdout);
+        let query_spec = CommandSpec {
+            binary: AllowedBinary::DpkgQuery,
+            args: vec!["-W".into(), "-f=${Package}\t${Status}\n".into()],
+            timeout: Duration::from_secs(30),
+        };
+        match state.runner.run(&query_spec).await {
+            Ok(output) if output.exit_code == 0 => {
                 let mut set = std::collections::HashSet::new();
-                for line in stdout.lines() {
+                for line in output.stdout.lines() {
                     if let Some((pkg, status)) = line.split_once('\t') {
                         if status.contains("install ok installed") {
                             set.insert(pkg.trim().to_string());

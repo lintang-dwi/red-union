@@ -29,6 +29,8 @@ import type {
   NodesListResponse,
   Principal,
   RedisInfoResponse,
+  RedisKeysResponse,
+  SetRedisKeyRequest,
   SetupStatusResponse,
   SiteComposerInstallResult,
   SiteComposerSettings,
@@ -1045,6 +1047,22 @@ export const controlPlaneApi = {
       `/applications/redis-server/info${buildQuery({ node_id: nodeId })}`,
       { token, signal },
     ),
+  listRedisKeys: (token: string, db: number, query?: string, signal?: AbortSignal) =>
+    requestJson<RedisKeysResponse>(
+      `/redis/keys${buildQuery({ db, q: query })}`,
+      { token, signal },
+    ),
+  setRedisKey: (token: string, payload: SetRedisKeyRequest) =>
+    requestJson<{ ok: boolean }>("/redis/keys", {
+      method: "POST",
+      body: payload,
+      token,
+    }),
+  deleteRedisKey: (token: string, db: number, key: string) =>
+    requestJson<{ ok: boolean }>(
+      `/redis/keys${buildQuery({ db, key })}`,
+      { method: "DELETE", token },
+    ),
   getApplicationStatus: (token: string, appId: string, nodeId?: string, signal?: AbortSignal) =>
     requestJson<ApplicationStatusResponse>(
       `/applications/${encodeURIComponent(appId)}/status${buildQuery({ node_id: nodeId })}`,
@@ -1094,63 +1112,6 @@ export const controlPlaneApi = {
     requestJson<ConfigValidationResponse>(
       `/applications/${encodeURIComponent(appId)}/config/restore`,
       { method: "POST", body: { node_id: nodeId, backup_name: backupName }, token },
-    ),
-
-  listDnsZones: (token: string, signal?: AbortSignal) =>
-    requestJson<{
-      zones: Array<{
-        id: string;
-        node_id: string;
-        zone: string;
-        primary_ns: string;
-        admin_email: string;
-        ttl: number;
-        sync_status: string;
-      }>;
-    }>("/dns/zones", { token, signal }),
-  createDnsZone: (
-    token: string,
-    payload: {
-      node_id: string;
-      zone: string;
-      primary_ns: string;
-      admin_email: string;
-      ttl: number;
-    },
-  ) =>
-    requestJson<{ id: string }>("/dns/zones", {
-      method: "POST",
-      body: payload,
-      token,
-    }),
-  listDnsRecords: (token: string, zoneId: string, signal?: AbortSignal) =>
-    requestJson<{
-      records: Array<{
-        id: string;
-        zone_id: string;
-        name: string;
-        record_type: string;
-        value: string;
-        ttl: number;
-      }>;
-    }>(`/dns/zones/${encodeURIComponent(zoneId)}/records`, { token, signal }),
-  createDnsRecord: (
-    token: string,
-    zoneId: string,
-    payload: { name: string; record_type: string; value: string; ttl: number },
-  ) =>
-    requestJson<{ id: string }>(`/dns/zones/${encodeURIComponent(zoneId)}/records`, {
-      method: "POST",
-      body: payload,
-      token,
-    }),
-  deleteDnsRecord: (token: string, zoneId: string, recordId: string) =>
-    requestJson<{ deleted: boolean }>(
-      `/dns/zones/${encodeURIComponent(zoneId)}/records/${encodeURIComponent(recordId)}`,
-      {
-        method: "DELETE",
-        token,
-      },
     ),
 
   subscribeJobsStream: (

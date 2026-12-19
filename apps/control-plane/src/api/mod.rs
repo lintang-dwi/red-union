@@ -3,7 +3,6 @@
 pub mod agent;
 pub mod applications;
 pub mod auth;
-pub mod dns;
 pub mod error;
 pub mod files;
 pub mod health;
@@ -37,15 +36,6 @@ pub fn v1_router() -> Router<AppState> {
             "/nodes/{node_id}/capabilities",
             get(nodes::get_node_capabilities).put(nodes::update_node_capabilities),
         )
-        .route("/dns/zones", get(dns::list_zones).post(dns::create_zone))
-        .route(
-            "/dns/zones/{zone_id}/records",
-            get(dns::list_records).post(dns::create_record),
-        )
-        .route(
-            "/dns/zones/{zone_id}/records/{record_id}",
-            delete(dns::delete_record),
-        )
         .route("/nodes/{node_id}/revoke", post(agent::revoke_agent))
         .route("/enrollment-tokens", post(agent::create_enrollment_token))
         .route("/agent/enroll", post(agent::enroll_agent))
@@ -68,7 +58,6 @@ pub fn v1_router() -> Router<AppState> {
             "/websites/{slug}/vhost",
             get(applications::get_website_vhost).put(applications::save_website_vhost),
         )
-        .route("/websites/{slug}/logs", get(applications::get_website_logs))
         .route(
             "/applications/redis-server/info",
             get(applications::get_redis_info),

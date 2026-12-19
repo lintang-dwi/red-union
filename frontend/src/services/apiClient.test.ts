@@ -23,7 +23,7 @@ describe("controlPlaneApi", () => {
 
   it("handles 204 No Content and empty responses without JSON parse errors", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
-    const res = await controlPlaneApi.deleteDnsRecord("tok", "zone-1", "rec-1");
+    const res = await controlPlaneApi.deleteRedisKey("tok", 0, "session:1");
     expect(res).toBeUndefined();
   });
 

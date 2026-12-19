@@ -76,133 +76,152 @@ function submitCron(): void {
 
 <template>
   <section class="ru-page">
-    <header>
-      <h1 class="ru-page-title">Hosting Operations</h1>
-      <p class="ru-page-subtitle">
-        Site backups, restore policies, and allowlisted scheduled cron tasks executed via typed jobs.
-      </p>
+    <header class="ru-page__header">
+      <div>
+        <h1 class="ru-page-title">Hosting Operations</h1>
+        <p class="ru-page-subtitle">
+          Site backups, restores, and allowlisted scheduled cron tasks — dispatched as typed jobs on
+          <strong class="ru-mono">
+            {{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "no node" }}
+          </strong>.
+        </p>
+      </div>
     </header>
 
-    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
+    <div v-if="feedback" class="ru-feedback" role="status">{{ feedback }}</div>
     <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
 
-    <div class="ru-forms-grid">
-      <form class="ru-surface ru-card" @submit.prevent="submitBackup">
-        <h2 class="ru-section-title">Site Backup & Restore</h2>
-        <input
-          v-model="backupSiteSlug"
-          type="text"
-          class="ru-input"
-          placeholder="Site slug (e.g. app_prod)"
-          required
-        />
-        <input
-          v-model.number="retentionDays"
-          type="number"
-          min="1"
-          max="365"
-          class="ru-input"
-          placeholder="Retention days (1-365)"
-        />
-        <button type="submit" class="ru-btn ru-btn--primary">Create Backup</button>
-
-        <input
-          v-model="restoreArchiveName"
-          type="text"
-          class="ru-input"
-          placeholder="Archive name to restore (e.g. app_prod-backup)"
-        />
-        <button type="button" class="ru-btn ru-btn--secondary" @click="submitRestore">
-          Restore Backup
-        </button>
+    <div class="ru-grid">
+      <form class="ru-surface ru-panel" @submit.prevent="submitBackup">
+        <div class="ru-panel__header">
+          <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Site backup</h2>
+        </div>
+        <div class="ru-panel__body">
+          <div class="ru-form-grid">
+            <div class="ru-field">
+              <label class="ru-field__label" for="backup-slug">Site slug</label>
+              <input
+                id="backup-slug"
+                v-model="backupSiteSlug"
+                type="text"
+                class="ru-input ru-mono"
+                placeholder="app_prod"
+                required
+              />
+            </div>
+            <div class="ru-field">
+              <label class="ru-field__label" for="backup-retention">Retention (days, 1–365)</label>
+              <input
+                id="backup-retention"
+                v-model.number="retentionDays"
+                type="number"
+                min="1"
+                max="365"
+                class="ru-input ru-mono"
+              />
+            </div>
+          </div>
+          <div class="ru-row-actions">
+            <button type="submit" class="ru-btn ru-btn--primary">Create backup</button>
+          </div>
+        </div>
       </form>
 
-      <form class="ru-surface ru-card" @submit.prevent="submitCron">
-        <h2 class="ru-section-title">Scheduled Cron Tasks</h2>
-        <input
-          v-model="cronJobSlug"
-          type="text"
-          class="ru-input"
-          placeholder="Job slug (e.g. wp_sync)"
-          required
-        />
-        <input
-          v-model="cronSiteSlug"
-          type="text"
-          class="ru-input"
-          placeholder="Site slug (e.g. app_prod)"
-          required
-        />
-        <input
-          v-model="cronSchedule"
-          type="text"
-          class="ru-input ru-mono"
-          placeholder="*/15 * * * *"
-          required
-        />
-        <select v-model="cronCommandKind" class="ru-input" aria-label="Cron Command">
-          <option value="wp_cron">WordPress Cron (wp-cron.php)</option>
-          <option value="artisan_schedule">Laravel Scheduler (artisan schedule:run)</option>
-          <option value="backup_site">Automated Site Backup</option>
-        </select>
-        <div class="ru-card__row">
-          <button type="submit" class="ru-btn ru-btn--dark">Save Cron Job</button>
+      <form class="ru-surface ru-panel" @submit.prevent="submitRestore">
+        <div class="ru-panel__header">
+          <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Restore backup</h2>
+        </div>
+        <div class="ru-panel__body">
+          <div class="ru-form-grid">
+            <div class="ru-field">
+              <label class="ru-field__label" for="restore-slug">Site slug</label>
+              <input
+                id="restore-slug"
+                v-model="backupSiteSlug"
+                type="text"
+                class="ru-input ru-mono"
+                placeholder="app_prod"
+                required
+              />
+            </div>
+            <div class="ru-field">
+              <label class="ru-field__label" for="restore-archive">Archive name</label>
+              <input
+                id="restore-archive"
+                v-model="restoreArchiveName"
+                type="text"
+                class="ru-input ru-mono"
+                placeholder="app_prod-backup"
+                required
+              />
+            </div>
+          </div>
+          <div class="ru-row-actions">
+            <button type="submit" class="ru-btn ru-btn--danger">Restore backup</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <form class="ru-surface ru-panel" @submit.prevent="submitCron">
+      <div class="ru-panel__header">
+        <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Scheduled cron tasks</h2>
+      </div>
+      <div class="ru-panel__body">
+        <div class="ru-form-grid">
+          <div class="ru-field">
+            <label class="ru-field__label" for="cron-slug">Job slug</label>
+            <input
+              id="cron-slug"
+              v-model="cronJobSlug"
+              type="text"
+              class="ru-input ru-mono"
+              placeholder="wp_sync"
+              required
+            />
+          </div>
+          <div class="ru-field">
+            <label class="ru-field__label" for="cron-site">Site slug</label>
+            <input
+              id="cron-site"
+              v-model="cronSiteSlug"
+              type="text"
+              class="ru-input ru-mono"
+              placeholder="app_prod"
+              required
+            />
+          </div>
+          <div class="ru-field">
+            <label class="ru-field__label" for="cron-schedule">Schedule (cron expression)</label>
+            <input
+              id="cron-schedule"
+              v-model="cronSchedule"
+              type="text"
+              class="ru-input ru-mono"
+              placeholder="*/15 * * * *"
+              required
+            />
+          </div>
+          <div class="ru-field">
+            <label class="ru-field__label" for="cron-kind">Command kind</label>
+            <select id="cron-kind" v-model="cronCommandKind" class="ru-select">
+              <option value="wp_cron">WordPress Cron (wp-cron.php)</option>
+              <option value="artisan_schedule">Laravel Scheduler (artisan schedule:run)</option>
+              <option value="backup_site">Automated Site Backup</option>
+            </select>
+          </div>
+        </div>
+        <div class="ru-row-actions">
+          <button type="submit" class="ru-btn ru-btn--primary">Save cron job</button>
           <button
             type="button"
             class="ru-btn ru-btn--secondary"
             @click="dispatchOp('cron.remove', { job_slug: cronJobSlug.trim() })"
           >
-            Remove Cron Job
+            Remove cron job
           </button>
         </div>
-      </form>
-    </div>
+      </div>
+    </form>
   </section>
 </template>
-
-<style scoped>
-.ru-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.ru-forms-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-
-.ru-card {
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.ru-card__row {
-  display: flex;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.ru-input {
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-family: var(--font-sans);
-  font-size: 14px;
-}
-
-.ru-feedback {
-  padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--color-status-healthy);
-}
-
-@media (max-width: 900px) {
-  .ru-forms-grid {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

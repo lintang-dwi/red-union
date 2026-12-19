@@ -28,10 +28,12 @@ use red_union_php_manager::{
     read_php_fpm_logs, update_php_ini, write_pool_config, PhpFpmPoolConfig,
 };
 use red_union_provisioning::{
-    apply_site_quota, configure_sftp_user, create_site_backup, deploy_git_repository,
-    health_check_website, issue_ssl_certificate, provision_website, remove_cron_job,
-    remove_website_configs, renew_ssl_certificate, restore_site_backup, sync_backup_offsite,
-    upsert_cron_job, ProvisioningError, ProvisioningRoots, SiteIsolationSpec,
+    add_website_alias, apply_site_config, apply_site_quota, auth_dir_from_env, configure_sftp_user,
+    create_site_backup, deploy_git_repository, health_check_website, issue_ssl_certificate,
+    provision_website, remove_cron_job, remove_website_alias, remove_website_configs,
+    renew_ssl_certificate, restore_site_backup, suspend_website_vhost, sync_backup_offsite,
+    unsuspend_website_vhost, upsert_cron_job, ProvisioningError, ProvisioningRoots,
+    SiteIsolationSpec,
 };
 use red_union_system_adapter::{
     restore_backup, write_with_backup, OsReleaseInfo, SystemAdapterError,

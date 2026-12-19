@@ -1,3 +1,5 @@
+/* Red Union Typography — flat, high-scanability hosting UI.
+   All numeric/data text uses tabular numerals to avoid SSE layout jitter. */
 .ru-page-title {
   margin: 0;
   font-size: 24px;
@@ -39,9 +41,19 @@
   color: var(--color-text-primary);
 }
 
+.ru-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-muted);
+}
+
 .ru-mono {
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
+}
+
+.ru-muted {
+  color: var(--color-text-muted);
 }

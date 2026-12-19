@@ -5,28 +5,24 @@ import { useFleetStore } from "@/stores/fleet";
 import type { WebsiteRecord } from "@/types/api";
 import SiteModifyModal from "./SiteModifyModal.vue";
 
-type ProjectTab = "php" | "nodejs" | "proxy" | "go" | "python" | "all";
+type SiteFilter = "all" | "php" | "static";
 
 const fleet = useFleetStore();
-const activeTab = ref<ProjectTab>("php");
+const activeFilter = ref<SiteFilter>("all");
 const searchQuery = ref("");
-const categoryFilter = ref("all");
 const showAddModal = ref(false);
 const selectedSite = ref<WebsiteRecord | null>(null);
 const siteModalChanged = ref(false);
 
 const domain = ref("");
 const siteSlug = ref("");
-const description = ref("");
-const websitePath = ref("/opt/red-union/wwwroot");
-const applySsl = ref(false);
-const ftpOption = ref("none");
-const dbOption = ref("none");
-const siteCategory = ref("default");
-const addModalTab = ref<"create" | "oneclick" | "git" | "batch" | "backup">("create");
 const webserver = ref<"nginx" | "apache">("nginx");
 const installedPhpVersions = ref<string[]>([]);
 const phpVersion = ref("none");
+
+const feedback = ref<string | null>(null);
+const errorMsg = ref<string | null>(null);
+const busy = ref(false);
 
 onMounted(async () => {
   if (!fleet.authToken) return;
@@ -43,132 +39,6 @@ onMounted(async () => {
     // Leave default PHP version selector when inspection is unavailable.
   }
 });
-const feedback = ref<string | null>(null);
-const errorMsg = ref<string | null>(null);
-const busy = ref(false);
-
-const vhostSite = ref<{ slug: string; domain: string } | null>(null);
-const vhostEngine = ref<"nginx" | "apache" | "rewrite">("nginx");
-const vhostContent = ref("");
-
-const aliasSite = ref<{ slug: string; domain: string } | null>(null);
-const aliasDomainInput = ref("");
-
-const logsSite = ref<{ slug: string; domain: string } | null>(null);
-const logsType = ref<"access" | "error">("access");
-const logsLines = ref<string[]>([]);
-const logsTruncated = ref(false);
-const logsLoading = ref(false);
-const logsError = ref<string | null>(null);
-
-const deleteSite = ref<{ slug: string; domain: string; webserver: string } | null>(null);
-
-async function openVhostEditor(slug: string, domainName: string): Promise<void> {
-  vhostSite.value = { slug, domain: domainName };
-  await loadVhostContent();
-}
-
-async function loadVhostContent(): Promise<void> {
-  if (!vhostSite.value) return;
-  try {
-    const res = await fetch(
-      `/api/v1/websites/${encodeURIComponent(vhostSite.value.slug)}/vhost?engine=${vhostEngine.value}`,
-    );
-    if (!res.ok) return;
-    const data = (await res.json()) as { content?: string };
-    vhostContent.value = data.content ?? "";
-  } catch {
-    // Ignore transient errors.
-  }
-}
-
-async function saveVhostContent(): Promise<void> {
-  if (!vhostSite.value) return;
-  feedback.value = null;
-  errorMsg.value = null;
-  try {
-    const res = await fetch(
-      `/api/v1/websites/${encodeURIComponent(vhostSite.value.slug)}/vhost`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ engine: vhostEngine.value, content: vhostContent.value }),
-      },
-    );
-    if (!res.ok) {
-      const err = (await res.json()) as { error?: string };
-      errorMsg.value = err.error ?? "Vhost validation failed (rolled back).";
-      return;
-    }
-    feedback.value = `Saved ${vhostEngine.value} config for ${vhostSite.value.domain}.`;
-    vhostSite.value = null;
-  } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : "Failed to save vhost.";
-  }
-}
-
-async function openLogsModal(slug: string, domainName: string): Promise<void> {
-  logsSite.value = { slug, domain: domainName };
-  await loadWebsiteLogs();
-}
-
-async function loadWebsiteLogs(): Promise<void> {
-  if (!logsSite.value) return;
-  const targetSlug = logsSite.value.slug;
-  logsLoading.value = true;
-  logsError.value = null;
-  try {
-    const res = await fetch(
-      `/api/v1/websites/${encodeURIComponent(targetSlug)}/logs?type=${logsType.value}&limit=100`,
-      {
-        headers: fleet.authToken ? { Authorization: `Bearer ${fleet.authToken}` } : {},
-      },
-    );
-    if (logsSite.value?.slug !== targetSlug) return;
-    if (!res.ok) {
-      logsError.value = `Failed to load logs (HTTP ${res.status}).`;
-      logsLines.value = [];
-      return;
-    }
-    const data = (await res.json()) as { lines?: string[]; truncated?: boolean };
-    logsLines.value = data.lines ?? [];
-    logsTruncated.value = Boolean(data.truncated);
-  } catch (err) {
-    logsError.value = err instanceof Error ? err.message : "Failed to load logs.";
-  } finally {
-    logsLoading.value = false;
-  }
-}
-
-async function submitAlias(op: "website.alias_add" | "website.alias_remove"): Promise<void> {
-  if (!aliasSite.value || !aliasDomainInput.value.trim()) return;
-  await runSiteAction(op, {
-    site_slug: aliasSite.value.slug,
-    alias_domain: aliasDomainInput.value.trim().toLowerCase(),
-  });
-  aliasDomainInput.value = "";
-  aliasSite.value = null;
-}
-
-async function confirmDeleteWebsite(): Promise<void> {
-  if (!deleteSite.value) return;
-  await runSiteAction("website.remove", {
-    site_slug: deleteSite.value.slug,
-    domain: deleteSite.value.domain,
-    webserver: deleteSite.value.webserver,
-  });
-  deleteSite.value = null;
-  await fleet.refreshAll();
-}
-
-const projectTabs: Array<{ id: ProjectTab; label: string }> = [
-  { id: "php", label: "PHP Project" },
-  { id: "nodejs", label: "Node.js Project" },
-  { id: "proxy", label: "Proxy Project" },
-  { id: "go", label: "Go Project" },
-  { id: "python", label: "Python Project" },
-  { id: "all", label: "All Projects" },
-];
 
 const visibleWebsites = computed(() => {
   let list =
@@ -176,8 +46,10 @@ const visibleWebsites = computed(() => {
       ? fleet.websites
       : fleet.websites.filter((w) => w.node_id === fleet.selectedNodeId);
 
-  if (activeTab.value === "php") {
+  if (activeFilter.value === "php") {
     list = list.filter((w) => Boolean(w.php_version));
+  } else if (activeFilter.value === "static") {
+    list = list.filter((w) => !w.php_version);
   }
 
   const q = searchQuery.value.trim().toLowerCase();
@@ -239,148 +111,106 @@ function closeSiteModify(): void {
     void fleet.refreshAll();
   }
 }
-
-async function runSiteAction(operation: string, parameters: Record<string, unknown>): Promise<void> {
-  const target = fleet.targetNodeForAction;
-  if (!target) {
-    errorMsg.value = "No target node available.";
-    return;
-  }
-  feedback.value = null;
-  errorMsg.value = null;
-  try {
-    const res = await fleet.dispatchJob({
-      node_id: target.id,
-      operation,
-      parameters,
-    });
-    feedback.value = `Queued ${operation} (job ${res.job.id}) on ${target.hostname}.`;
-  } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : "Failed to dispatch website job.";
-  }
-}
 </script>
 
 <template>
   <section class="ru-page">
-    <nav class="ru-project-tabs" aria-label="Website project types">
-      <button
-        v-for="tab in projectTabs"
-        :key="tab.id"
-        type="button"
-        class="ru-project-tab"
-        :class="{ 'ru-project-tab--active': activeTab === tab.id }"
-        @click="activeTab = tab.id"
-      >
-        {{ tab.label }}
-      </button>
-    </nav>
-
-    <div class="ru-toolbar">
-      <div class="ru-row-actions">
-        <button type="button" class="ru-btn ru-btn--primary" @click="showAddModal = true">
-          + Add site
-        </button>
-        <button type="button" class="ru-btn ru-btn--secondary" @click="fleet.refreshAll()">
-          Advanced Setup
-        </button>
-        <span class="ru-badge ru-badge--healthy">
-          <span class="ru-badge__dot" aria-hidden="true" />
-          Nginx
-        </span>
+    <header class="ru-page__header">
+      <div>
+        <h1 class="ru-page-title">Websites</h1>
+        <p class="ru-page-subtitle">
+          Sites provisioned on your nodes with isolated Linux users and PHP-FPM pools.
+        </p>
       </div>
+      <button type="button" class="ru-btn ru-btn--primary" @click="showAddModal = true">
+        + Add site
+      </button>
+    </header>
 
-      <div class="ru-row-actions">
-        <select v-model="categoryFilter" class="ru-select" aria-label="Category filter">
-          <option value="all">All categories</option>
-          <option value="php">PHP Sites</option>
-          <option value="static">Static Sites</option>
-        </select>
+    <div class="ru-surface ru-panel">
+      <div class="ru-panel__header">
+        <div class="ru-tabs ru-tabs--inline" role="tablist" aria-label="Website filters">
+          <button
+            v-for="f in ([
+              { id: 'all', label: 'All sites' },
+              { id: 'php', label: 'PHP' },
+              { id: 'static', label: 'Static' },
+            ] as const)"
+            :key="f.id"
+            type="button"
+            role="tab"
+            class="ru-tab"
+            :class="{ 'ru-tab--active': activeFilter === f.id }"
+            :aria-selected="activeFilter === f.id"
+            @click="activeFilter = f.id"
+          >
+            {{ f.label }}
+          </button>
+        </div>
         <input
           v-model="searchQuery"
           type="text"
-          class="ru-input"
-          placeholder="Domain or Remarks"
+          class="ru-input ru-search"
+          placeholder="Search domain, slug, or document root"
+          aria-label="Search websites"
         />
       </div>
-    </div>
 
-    <div v-if="feedback" class="ru-surface ru-feedback" role="status">{{ feedback }}</div>
-    <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
+      <div v-if="feedback" class="ru-feedback ru-panel__banner" role="status">{{ feedback }}</div>
+      <div v-if="errorMsg" class="ru-alert ru-panel__banner" role="alert">{{ errorMsg }}</div>
 
-    <div v-if="visibleWebsites.length === 0" class="ru-state-box">
-      <p class="ru-state-box__title">No websites found</p>
-      <p class="ru-state-box__desc">
-        Click <strong>+ Add site</strong> to provision an isolated website with dedicated Linux user and PHP-FPM pool.
-      </p>
-    </div>
+      <div v-if="visibleWebsites.length === 0" class="ru-state-box ru-state-box--flush">
+        <p class="ru-state-box__title">No websites found</p>
+        <p class="ru-state-box__desc">
+          Click <strong>+ Add site</strong> to provision an isolated website with a dedicated Linux user and PHP-FPM pool.
+        </p>
+      </div>
 
-    <div v-else class="ru-table-wrap">
-      <table class="ru-table">
-        <thead>
-          <tr>
-            <th>Site name</th>
-            <th>Status</th>
-            <th>Backup / Restore</th>
-            <th>Quick action</th>
-            <th>Expiration</th>
-            <th>SSL</th>
-            <th>Requests</th>
-            <th>Operate</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="site in visibleWebsites" :key="site.id">
-            <td>
-              <button
-                type="button"
-                class="ru-site-link"
-                :title="`Open site modification for ${site.domain}`"
-                @click="openSiteModify(site)"
-              >
-                {{ site.domain }}
-              </button>
-              <div class="ru-mono ru-site-meta">{{ site.document_root }}</div>
-            </td>
-            <td>
-              <span
-                class="ru-badge"
-                :class="site.status === 'active' ? 'ru-badge--healthy' : 'ru-badge--warning'"
-              >
-                <span class="ru-badge__dot" aria-hidden="true" />
-                {{ site.status }}
-              </span>
-            </td>
-            <td class="ru-site-meta">0 Backup</td>
-            <td class="ru-mono">{{ site.php_version ?? "Static" }}</td>
-            <td class="ru-site-meta">Perpetual</td>
-            <td>
-              <span class="ru-badge" :class="site.ssl_enabled ? 'ru-badge--healthy' : ''">
-                {{ site.ssl_enabled ? "Active" : "Not Set" }}
-              </span>
-            </td>
-            <td class="ru-mono">0</td>
-            <td>
-              <div class="ru-row-actions">
+      <div v-else class="ru-table-wrap ru-table-wrap--flush">
+        <table class="ru-table">
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Status</th>
+              <th>PHP</th>
+              <th>SSL</th>
+              <th>Node</th>
+              <th>Document root</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="site in visibleWebsites" :key="site.id">
+              <td>
                 <button
                   type="button"
-                  class="ru-btn ru-btn--secondary"
-                  @click="runSiteAction('site.backup', { site_slug: site.site_slug })"
+                  class="ru-site-link"
+                  :title="`Manage ${site.domain}`"
+                  @click="openSiteModify(site)"
                 >
-                  Backup
+                  {{ site.domain }}
                 </button>
-                <button
-                  type="button"
-                  class="ru-btn ru-btn--dark"
-                  @click="runSiteAction('site.issue_ssl', { site_slug: site.site_slug, domain: site.domain, email: 'admin@' + site.domain })"
+              </td>
+              <td>
+                <span
+                  class="ru-badge"
+                  :class="site.status === 'active' ? 'ru-badge--healthy' : 'ru-badge--warning'"
                 >
-                  SSL
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+                  <span class="ru-badge__dot" aria-hidden="true" />
+                  {{ site.status }}
+                </span>
+              </td>
+              <td class="ru-mono">{{ site.php_version ?? "Static" }}</td>
+              <td>
+                <span class="ru-badge" :class="site.ssl_enabled ? 'ru-badge--healthy' : ''">
+                  {{ site.ssl_enabled ? "Active" : "Not set" }}
+                </span>
+              </td>
+              <td class="ru-mono ru-muted">{{ site.node_id }}</td>
+              <td class="ru-mono ru-muted">{{ site.document_root }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div
@@ -391,225 +221,68 @@ async function runSiteAction(operation: string, parameters: Record<string, unkno
       aria-label="Add site"
       @click.self="showAddModal = false"
     >
-      <div class="ru-surface ru-modal ru-modal--wide">
+      <div class="ru-surface ru-modal">
         <header class="ru-modal__header">
-          <strong>Add site - Support batch site building</strong>
-          <button type="button" class="ru-btn ru-btn--secondary" @click="showAddModal = false">
+          <h2 class="ru-modal__title">Add site</h2>
+          <button type="button" class="ru-btn ru-btn--secondary ru-btn--sm" @click="showAddModal = false">
             Close
           </button>
         </header>
-        <nav class="ru-project-tabs ru-modal__tabs" aria-label="Add site modes">
-          <button
-            type="button"
-            class="ru-project-tab"
-            :class="{ 'ru-project-tab--active': addModalTab === 'create' }"
-            @click="addModalTab = 'create'"
-          >
-            Create site
-          </button>
-          <button
-            type="button"
-            class="ru-project-tab"
-            :class="{ 'ru-project-tab--active': addModalTab === 'oneclick' }"
-            @click="addModalTab = 'oneclick'"
-          >
-            One-click Deploy
-          </button>
-          <button
-            type="button"
-            class="ru-project-tab"
-            :class="{ 'ru-project-tab--active': addModalTab === 'git' }"
-            @click="addModalTab = 'git'"
-          >
-            Create for Git
-          </button>
-          <button
-            type="button"
-            class="ru-project-tab"
-            :class="{ 'ru-project-tab--active': addModalTab === 'batch' }"
-            @click="addModalTab = 'batch'"
-          >
-            Batch create
-          </button>
-          <button
-            type="button"
-            class="ru-project-tab"
-            :class="{ 'ru-project-tab--active': addModalTab === 'backup' }"
-            @click="addModalTab = 'backup'"
-          >
-            Create from backup
-          </button>
-        </nav>
         <form class="ru-modal__body" @submit.prevent="submitCreateWebsite">
           <div class="ru-kv-grid">
-            <label class="ru-kv-label">Domain name</label>
-            <div class="ru-field-col">
-              <textarea
-                v-model="domain"
-                rows="3"
-                class="ru-input"
-                placeholder="A domain per line, the default port is 80"
-                required
-              />
-              <label class="ru-checkbox-row">
-                <input v-model="applySsl" type="checkbox" />
-                <span>Apply for SSL</span>
-              </label>
-            </div>
-            <label class="ru-kv-label">Site Slug</label>
-            <input v-model="siteSlug" type="text" class="ru-input" placeholder="example" required />
-            <label class="ru-kv-label">Description</label>
-            <input v-model="description" type="text" class="ru-input" placeholder="Please Input" />
-            <label class="ru-kv-label">Website Path</label>
-            <input v-model="websitePath" type="text" class="ru-input ru-mono" />
-            <label class="ru-kv-label">FTP</label>
-            <select v-model="ftpOption" class="ru-select">
-              <option value="none">Not create</option>
-              <option value="create">Create</option>
+            <label class="ru-kv-label" for="site-domain">Domain</label>
+            <input
+              id="site-domain"
+              v-model="domain"
+              type="text"
+              class="ru-input ru-mono"
+              placeholder="example.com"
+              required
+            />
+            <label class="ru-kv-label" for="site-slug">Site slug</label>
+            <input
+              id="site-slug"
+              v-model="siteSlug"
+              type="text"
+              class="ru-input ru-mono"
+              placeholder="example"
+              required
+            />
+            <label class="ru-kv-label" for="site-webserver">Web server</label>
+            <select id="site-webserver" v-model="webserver" class="ru-select">
+              <option value="nginx">Nginx</option>
+              <option value="apache">Apache</option>
             </select>
-            <label class="ru-kv-label">Database</label>
-            <select v-model="dbOption" class="ru-select">
-              <option value="none">Not create</option>
-              <option value="mysql">MySQL</option>
-              <option value="mariadb">MariaDB</option>
-            </select>
-            <label class="ru-kv-label">PHP version</label>
-            <select v-model="phpVersion" class="ru-select">
+            <label class="ru-kv-label" for="site-php">PHP version</label>
+            <select id="site-php" v-model="phpVersion" class="ru-select">
               <option v-for="ver in installedPhpVersions" :key="ver" :value="ver">
-                PHP-{{ ver }}
+                PHP {{ ver }}
               </option>
-              <option value="none">Static (No PHP)</option>
-            </select>
-            <label class="ru-kv-label">Site category</label>
-            <select v-model="siteCategory" class="ru-select">
-              <option value="default">Default category</option>
+              <option value="none">Static (no PHP)</option>
             </select>
           </div>
           <div class="ru-row-actions ru-modal__footer">
-            <button type="button" class="ru-btn ru-btn--secondary" @click="showAddModal = false">
+            <button
+              type="button"
+              class="ru-btn ru-btn--secondary"
+              @click="showAddModal = false"
+            >
               Cancel
             </button>
             <button type="submit" class="ru-btn ru-btn--primary" :disabled="busy">
-              {{ busy ? "Provisioning..." : "Confirm" }}
+              {{ busy ? "Provisioning..." : "Provision site" }}
             </button>
           </div>
         </form>
       </div>
     </div>
+
+    <SiteModifyModal
+      v-if="selectedSite"
+      :site="selectedSite"
+      :php-versions="installedPhpVersions"
+      @close="closeSiteModify"
+      @changed="siteModalChanged = true"
+    />
   </section>
 </template>
-
-<style scoped>
-.ru-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.ru-project-tabs {
-  display: flex;
-  gap: var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  padding-bottom: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.ru-project-tab {
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  padding: var(--space-2) var(--space-1);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-}
-
-.ru-project-tab--active {
-  color: var(--color-brand-primary);
-  border-bottom-color: var(--color-brand-primary);
-}
-
-.ru-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.ru-site-name {
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.ru-site-link {
-  padding: 0;
-  background: transparent;
-  border: none;
-  font: inherit;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  text-align: left;
-  cursor: pointer;
-}
-
-.ru-site-link:hover {
-  color: var(--color-brand-primary);
-  text-decoration: underline;
-}
-
-.ru-site-link:focus-visible {
-  outline: 2px solid var(--color-brand-primary);
-  outline-offset: 2px;
-}
-
-.ru-site-meta {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.ru-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  z-index: 50;
-}
-
-.ru-modal {
-  width: 100%;
-  max-width: 520px;
-  border-top: 3px solid var(--color-brand-primary);
-}
-
-.ru-modal__header {
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.ru-modal__body {
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.ru-kv-grid {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: var(--space-3);
-  align-items: center;
-}
-
-.ru-kv-label {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-</style>

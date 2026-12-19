@@ -1,4 +1,21 @@
-/* Flat Red Union UI Primitives */
+/* Red Union UI Primitives — flat, crisp, high-scanability.
+   1px hairline borders, no decorative shadows, red accents reserved for
+   primary actions and active states, semantic colors for status only. */
+
+/* ---------- Surfaces & Layout ---------- */
+.ru-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.ru-page__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
 
 .ru-surface {
   background: var(--color-surface);
@@ -6,6 +23,180 @@
   border-radius: var(--radius-md);
 }
 
+.ru-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ru-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.ru-panel__title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ru-slash {
+  color: var(--color-brand-primary);
+  font-weight: 700;
+}
+
+.ru-panel__body {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ru-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.ru-grid--wide-left {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+
+.ru-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.ru-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.ru-forms-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+/* ---------- KPI Metric Strip ---------- */
+.ru-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.ru-kpi-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-top: 3px solid var(--color-border-strong);
+}
+
+.ru-kpi-card--active {
+  border-top-color: var(--color-brand-primary);
+}
+
+.ru-kpi-card--critical {
+  border-top-color: var(--color-status-critical);
+}
+
+.ru-kpi-icon {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+}
+
+.ru-kpi-body {
+  min-width: 0;
+}
+
+.ru-kpi-value {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+
+.ru-kpi-label {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-1);
+}
+
+.ru-kpi-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+
+/* ---------- Inline Meter (CPU / RAM / Disk) ---------- */
+.ru-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 140px;
+}
+
+.ru-meter__track {
+  flex: 1;
+  height: 6px;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.ru-meter__fill {
+  height: 100%;
+  background: var(--color-status-healthy);
+}
+
+.ru-meter__fill--warn {
+  background: var(--color-status-warning);
+}
+
+.ru-meter__fill--crit {
+  background: var(--color-status-critical);
+}
+
+.ru-meter__value {
+  width: 44px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+/* ---------- Buttons ---------- */
 .ru-btn {
   display: inline-flex;
   align-items: center;
@@ -21,6 +212,12 @@
   line-height: 1;
   cursor: pointer;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.ru-btn--sm {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  font-size: 13px;
 }
 
 .ru-btn:disabled {
@@ -42,12 +239,12 @@
 }
 
 .ru-btn--danger {
-  background: var(--color-brand-active);
+  background: var(--color-status-critical);
   color: #ffffff;
 }
 
 .ru-btn--danger:hover:not(:disabled) {
-  background: var(--color-brand-primary);
+  background: var(--color-brand-hover);
 }
 
 .ru-btn--secondary {
@@ -58,6 +255,7 @@
 
 .ru-btn--secondary:hover:not(:disabled) {
   background: var(--color-surface-subtle);
+  border-color: var(--color-text-muted);
 }
 
 .ru-btn--dark {
@@ -69,7 +267,17 @@
   background: var(--color-chrome-hover);
 }
 
-/* Status Badges */
+.ru-link {
+  color: var(--color-brand-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ru-link:hover {
+  text-decoration: underline;
+}
+
+/* ---------- Status Badges (never color-alone: dot + label) ---------- */
 .ru-badge {
   display: inline-flex;
   align-items: center;
@@ -123,7 +331,7 @@
   border-color: var(--color-border-strong);
 }
 
-/* Data Table */
+/* ---------- Data Table ---------- */
 .ru-table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -137,6 +345,13 @@
   border-collapse: collapse;
   text-align: left;
   font-size: 14px;
+}
+
+/* Seamless table when nested inside a .ru-panel surface */
+.ru-table-wrap--flush {
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 
 .ru-table th {
@@ -167,7 +382,12 @@
   background: var(--color-surface-subtle);
 }
 
-/* Alert Banner */
+.ru-table__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Alert / Feedback Banners ---------- */
 .ru-alert {
   display: flex;
   align-items: flex-start;
@@ -181,31 +401,69 @@
   font-size: 14px;
 }
 
-/* Empty & Loading States */
-.ru-state-box {
-  padding: var(--space-8) var(--space-6);
-  text-align: center;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+.ru-feedback {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-status-healthy-border);
+  border-left: 3px solid var(--color-status-healthy);
+  background: var(--color-status-healthy-bg);
+  color: var(--color-status-healthy);
   border-radius: var(--radius-md);
+  font-size: 14px;
 }
 
-.ru-state-box__title {
-  margin: 0;
-  font-size: 15px;
+/* ---------- Tabs ---------- */
+.ru-tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.ru-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 14px;
   font-weight: 600;
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+
+.ru-tab:hover {
   color: var(--color-text-primary);
 }
 
-.ru-state-box__desc {
-  margin: var(--space-2) auto 0;
-  max-width: 460px;
-  font-size: 14px;
-  line-height: 20px;
+.ru-tab--active {
+  color: var(--color-brand-primary);
+  border-bottom-color: var(--color-brand-primary);
+}
+
+.ru-tab--compact {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+/* Tabs rendered inside a panel header (no bottom border) */
+.ru-tabs--inline {
+  border-bottom: none;
+}
+
+/* ---------- Form Controls ---------- */
+.ru-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ru-field__label {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--color-text-secondary);
 }
 
-/* Form Controls */
 .ru-input,
 .ru-select,
 .ru-textarea {
@@ -213,10 +471,17 @@
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
-  background: var(--color-surface-subtle);
+  background: var(--color-surface);
   color: var(--color-text-primary);
   font-family: var(--font-sans);
   font-size: 14px;
+}
+
+.ru-input:focus,
+.ru-select:focus,
+.ru-textarea:focus {
+  border-color: var(--color-brand-primary);
+  outline: none;
 }
 
 textarea.ru-input,
@@ -242,10 +507,260 @@ textarea.ru-input,
 .ru-textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+  background: var(--color-surface-subtle);
+}
+
+.ru-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 14px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ru-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+/* ---------- Modal ---------- */
+.ru-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 18, 20, 0.55);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-8) var(--space-4);
+  z-index: 50;
+  overflow-y: auto;
+}
+
+.ru-modal {
+  width: 100%;
+  max-width: 560px;
+  border-top: 3px solid var(--color-brand-primary);
+  box-shadow: var(--shadow-popover);
+  margin: auto 0;
+}
+
+.ru-modal--wide {
+  max-width: 720px;
+}
+
+.ru-modal__header {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ru-modal__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.ru-modal__body {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ru-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- Key/Value Grids ---------- */
+.ru-kv-grid {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.ru-kv-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.ru-kv-value {
+  font-size: 14px;
+  color: var(--color-text-primary);
+}
+
+.ru-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* ---------- Definition List ---------- */
+.ru-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ru-dl__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.ru-dl__row:last-child {
+  border-bottom: none;
+}
+
+.ru-dl dt {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.ru-dl dd {
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+/* ---------- Simple Lists ---------- */
+.ru-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ru-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.ru-list__row:last-child {
+  border-bottom: none;
+}
+
+/* ---------- Code / Token Block ---------- */
+.ru-code {
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-text);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  word-break: break-all;
+}
+
+/* ---------- Search Input ---------- */
+.ru-search {
+  min-width: 260px;
+  max-width: 100%;
+}
+
+/* ---------- Panel Helpers ---------- */
+.ru-panel__banner {
+  margin: var(--space-3) var(--space-4) 0;
+}
+
+.ru-state-box--flush {
+  border: none;
+}
+
+.ru-site-link {
+  padding: 0;
+  background: transparent;
+  border: none;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ru-site-link:hover {
+  color: var(--color-brand-primary);
+  text-decoration: underline;
+}
+
+/* ---------- Empty / Loading States ---------- */
+.ru-state-box {
+  padding: var(--space-8) var(--space-6);
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.ru-state-box__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ru-state-box__desc {
+  margin: var(--space-2) auto 0;
+  max-width: 460px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-text-secondary);
+}
+
+.ru-skeleton {
+  height: 12px;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1279px) {
+  .ru-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ru-grid--wide-left {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 1023px) {
   .ru-btn {
     min-height: 44px;
+  }
+
+  .ru-grid,
+  .ru-forms-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 639px) {
+  .ru-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ru-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ru-kv-grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
   }
 }

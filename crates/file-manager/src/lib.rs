@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -378,11 +379,10 @@ impl OwnerTables {
         {
             use std::os::unix::fs::MetadataExt;
             let uid = meta.uid();
-            return self
-                .users
+            self.users
                 .get(&uid)
                 .cloned()
-                .unwrap_or_else(|| uid.to_string());
+                .unwrap_or_else(|| uid.to_string())
         }
         #[cfg(not(unix))]
         {
@@ -396,11 +396,10 @@ impl OwnerTables {
         {
             use std::os::unix::fs::MetadataExt;
             let gid = meta.gid();
-            return self
-                .groups
+            self.groups
                 .get(&gid)
                 .cloned()
-                .unwrap_or_else(|| gid.to_string());
+                .unwrap_or_else(|| gid.to_string())
         }
         #[cfg(not(unix))]
         {
@@ -606,13 +605,14 @@ pub fn read_file(roots: &FileRoots, path: &Path, max_bytes: u64) -> Result<FileP
         ));
     }
     let cap = max_bytes.clamp(1, MAX_TEXT_PREVIEW_BYTES);
-    let raw = fs::read(&target)?;
+    let mut file = fs::File::open(&target)?;
+    let mut raw = Vec::new();
+    // Read at most one byte past the cap so truncation can be detected without
+    // loading an arbitrarily large file fully into memory.
+    (&mut file).take(cap + 1).read_to_end(&mut raw)?;
     let truncated = raw.len() as u64 > cap;
-    let slice = if truncated {
-        &raw[..cap as usize]
-    } else {
-        &raw[..]
-    };
+    raw.truncate(cap as usize);
+    let slice = &raw[..];
     let is_binary = slice.iter().take(1024).any(|b| *b == 0);
     Ok(FilePreview {
         path: display_path(&target),

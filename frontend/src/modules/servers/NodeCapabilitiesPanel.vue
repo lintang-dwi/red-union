@@ -21,7 +21,7 @@ const saving = ref(false);
 const error = ref<string | null>(null);
 const feedback = ref<string | null>(null);
 
-const allRoles = ["web", "database", "dns", "mail", "backup"];
+const allRoles = ["web", "database", "mail", "backup"];
 const roles = ref<string[]>(["web", "database"]);
 const phpVersions = ref("8.3");
 const webServers = ref("nginx");

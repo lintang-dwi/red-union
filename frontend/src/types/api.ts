@@ -303,6 +303,25 @@ export interface RedisInfoResponse {
   message: string | null;
 }
 
+export interface RedisKeyEntry {
+  key: string;
+  value: string;
+  type: string;
+  ttl: number;
+}
+
+export interface RedisKeysResponse {
+  db: number;
+  keys: RedisKeyEntry[];
+}
+
+export interface SetRedisKeyRequest {
+  db: number;
+  key: string;
+  value: string;
+  ttl: number | null;
+}
+
 /* ------------------------------------------------------------------ */
 /* File Manager (aaPanel-style Files module)                           */
 /* ------------------------------------------------------------------ */

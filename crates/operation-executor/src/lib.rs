@@ -48,6 +48,8 @@ pub enum AllowedBinary {
     Rclone,
     Usermod,
     RedisCli,
+    Journalctl,
+    Tail,
 }
 
 impl AllowedBinary {
@@ -82,6 +84,8 @@ impl AllowedBinary {
             Self::Rclone => "/usr/bin/rclone",
             Self::Usermod => "/usr/sbin/usermod",
             Self::RedisCli => "/usr/bin/redis-cli",
+            Self::Journalctl => "/usr/bin/journalctl",
+            Self::Tail => "/usr/bin/tail",
         }
     }
 }

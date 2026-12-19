@@ -1,7 +1,9 @@
 //! Fleet resource snapshot aggregation and threshold alerting (Phase 5).
 
+use red_union_operation_executor::{execute_os_command, AllowedBinary, CommandSpec};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
+use std::time::Duration;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -148,18 +150,18 @@ fn read_proc_meminfo() -> (i64, i64) {
 }
 
 async fn read_root_disk_gb() -> (i64, i64) {
-    let Ok(output) = tokio::process::Command::new("df")
-        .args(["-BG", "--output=size,used", "/"])
-        .output()
-        .await
-    else {
+    let spec = CommandSpec {
+        binary: AllowedBinary::Df,
+        args: vec!["-BG".into(), "--output=size,used".into(), "/".into()],
+        timeout: Duration::from_secs(10),
+    };
+    let Ok(output) = execute_os_command(&spec, None).await else {
         return (0, 0);
     };
-    if !output.status.success() {
+    if output.exit_code != 0 {
         return (0, 0);
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let Some(line) = stdout.lines().nth(1) else {
+    let Some(line) = output.stdout.lines().nth(1) else {
         return (0, 0);
     };
     let mut cols = line.split_whitespace();

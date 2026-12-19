@@ -9,6 +9,7 @@ import {
   HardDrive,
   LayoutDashboard,
   ListChecks,
+  LogOut,
   Menu,
   Package,
   RefreshCw,
@@ -22,7 +23,6 @@ import SetupWizardView from "@/modules/settings/SetupWizardView.vue";
 interface NavItem {
   label: string;
   to: string;
-  phaseBadge?: string;
   icon: unknown;
 }
 
@@ -51,7 +51,6 @@ const navGroups: NavGroup[] = [
       { label: "Databases", to: "/databases", icon: Database },
       { label: "Websites", to: "/websites", icon: Globe },
       { label: "Files", to: "/files", icon: FolderOpen },
-      { label: "DNS", to: "/dns", icon: Globe },
     ],
   },
   {
@@ -63,6 +62,11 @@ const navGroups: NavGroup[] = [
     ],
   },
 ];
+
+function isActive(to: string): boolean {
+  if (to === "/") return route.path === "/";
+  return route.path === to || route.path.startsWith(`${to}/`);
+}
 
 function closeDrawer(): void {
   mobileDrawerOpen.value = false;
@@ -122,12 +126,12 @@ onBeforeUnmount(() => {
             :key="item.to"
             :to="item.to"
             class="ru-nav__link"
-            :class="{ 'ru-nav__link--active': route.path === item.to }"
+            :class="{ 'ru-nav__link--active': isActive(item.to) }"
+            :aria-current="isActive(item.to) ? 'page' : undefined"
             @click="closeDrawer"
           >
             <component :is="item.icon" :size="16" class="ru-nav__icon" aria-hidden="true" />
             <span class="ru-nav__label">{{ item.label }}</span>
-            <span v-if="item.phaseBadge" class="ru-nav__phase">{{ item.phaseBadge }}</span>
           </RouterLink>
         </div>
       </nav>
@@ -140,7 +144,7 @@ onBeforeUnmount(() => {
             aria-hidden="true"
           />
           <span>
-            {{ fleet.health?.status === "ok" ? "All systems operational" : "Control Plane offline" }}
+            {{ fleet.health?.status === "ok" ? "Control Plane online" : "Control Plane offline" }}
           </span>
         </div>
         <div class="ru-sidebar__version ru-mono">v{{ fleet.health?.version ?? "0.1.0" }}</div>
@@ -159,11 +163,13 @@ onBeforeUnmount(() => {
             <Menu :size="20" />
           </button>
 
-          <label for="node-context-select" class="ru-eyebrow">Node Context</label>
+          <label for="node-context-select" class="ru-eyebrow ru-topbar__context-label">
+            Node Context
+          </label>
           <select
             id="node-context-select"
             v-model="fleet.selectedNodeId"
-            class="ru-select"
+            class="ru-select ru-topbar__select"
           >
             <option value="all">All Nodes ({{ fleet.nodes.length }})</option>
             <option v-for="node in fleet.nodes" :key="node.id" :value="node.id">
@@ -174,19 +180,39 @@ onBeforeUnmount(() => {
 
         <div class="ru-topbar__right">
           <RouterLink to="/jobs" class="ru-topbar__jobs-link">
+            <span class="ru-status-dot ru-status-dot--ok" aria-hidden="true" />
             Active Jobs:
             <strong class="ru-mono">{{ fleet.activeJobsCount }}</strong>
           </RouterLink>
 
           <button
             type="button"
-            class="ru-btn ru-btn--secondary"
+            class="ru-btn ru-btn--secondary ru-btn--sm"
             :disabled="fleet.loading"
             @click="fleet.refreshAll()"
           >
             <RefreshCw :size="14" aria-hidden="true" />
             <span>{{ fleet.loading ? "Syncing..." : "Refresh" }}</span>
           </button>
+
+          <div v-if="fleet.currentUser" class="ru-user-chip">
+            <span class="ru-user-chip__name ru-mono">{{ fleet.currentUser.username }}</span>
+            <span class="ru-badge" :class="fleet.currentUser.role === 'admin' ? 'ru-badge--role-master' : 'ru-badge--role-agent'">
+              {{ fleet.currentUser.role.toUpperCase() }}
+            </span>
+            <button
+              type="button"
+              class="ru-user-chip__signout"
+              aria-label="Sign out"
+              title="Sign out"
+              @click="fleet.logout()"
+            >
+              <LogOut :size="14" />
+            </button>
+          </div>
+          <RouterLink v-else to="/login" class="ru-btn ru-btn--dark ru-btn--sm">
+            Sign In
+          </RouterLink>
         </div>
       </header>
 
@@ -195,7 +221,7 @@ onBeforeUnmount(() => {
           <div>
             <strong>Control Plane Connection Error:</strong> {{ fleet.error }}
           </div>
-          <button type="button" class="ru-btn ru-btn--secondary" @click="fleet.refreshAll()">
+          <button type="button" class="ru-btn ru-btn--secondary ru-btn--sm" @click="fleet.refreshAll()">
             Retry
           </button>
         </div>
@@ -221,6 +247,9 @@ onBeforeUnmount(() => {
   border-right: 1px solid var(--color-chrome-border);
   display: flex;
   flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
 }
 
 .ru-sidebar__brand {
@@ -230,6 +259,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-3);
   border-bottom: 1px solid var(--color-chrome-border);
+  flex-shrink: 0;
 }
 
 .ru-brand-mark {
@@ -285,6 +315,7 @@ onBeforeUnmount(() => {
   color: var(--color-chrome-text-muted);
   font-size: 14px;
   font-weight: 500;
+  border-left: 3px solid transparent;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
@@ -294,27 +325,14 @@ onBeforeUnmount(() => {
 }
 
 .ru-nav__link--active {
-  background: var(--color-brand-primary);
+  background: var(--color-chrome-surface);
+  border-left-color: var(--color-brand-primary);
   color: #ffffff;
   font-weight: 600;
 }
 
-.ru-nav__link--active::before {
-  display: none;
-}
-
 .ru-nav__label {
   flex: 1;
-}
-
-.ru-nav__phase {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-  background: var(--color-chrome-surface);
-  border: 1px solid var(--color-chrome-border);
-  color: var(--color-chrome-text-muted);
 }
 
 .ru-sidebar__footer {
@@ -343,10 +361,11 @@ onBeforeUnmount(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .ru-status-dot--ok {
-  background: #22c55e;
+  background: var(--color-status-healthy);
 }
 
 .ru-status-dot--down {
@@ -369,6 +388,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  position: sticky;
+  top: 0;
+  z-index: 20;
 }
 
 .ru-topbar__left,
@@ -391,19 +413,17 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.ru-select {
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-  font-family: var(--font-sans);
-  font-size: 14px;
+.ru-topbar__select {
+  min-height: 34px;
+  min-width: 220px;
 }
 
 .ru-topbar__jobs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 13px;
+  font-weight: 600;
   color: var(--color-text-secondary);
   padding: 6px 10px;
   border: 1px solid var(--color-border);
@@ -416,6 +436,38 @@ onBeforeUnmount(() => {
   color: var(--color-text-primary);
 }
 
+.ru-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--color-border);
+}
+
+.ru-user-chip__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ru-user-chip__signout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ru-user-chip__signout:hover {
+  border-color: var(--color-status-critical);
+  color: var(--color-status-critical);
+}
+
 .ru-content {
   width: 100%;
   max-width: var(--content-max-width);
@@ -423,7 +475,7 @@ onBeforeUnmount(() => {
   padding: var(--space-6);
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-5);
 }
 
 .ru-backdrop {
@@ -439,6 +491,7 @@ onBeforeUnmount(() => {
     z-index: 40;
     transform: translateX(-100%);
     transition: transform 0.16s ease;
+    height: 100vh;
   }
 
   .ru-sidebar--open {
@@ -474,12 +527,13 @@ onBeforeUnmount(() => {
     min-width: 0;
   }
 
-  .ru-topbar__left .ru-select {
+  .ru-topbar__select {
     flex: 1;
     min-width: 0;
   }
 
-  .ru-topbar__jobs-link {
+  .ru-topbar__jobs-link,
+  .ru-user-chip__name {
     display: none;
   }
 
@@ -488,8 +542,8 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 479px) {
-  .ru-topbar__left .ru-eyebrow {
+@media (max-width: 767px) {
+  .ru-topbar__context-label {
     display: none;
   }
 }

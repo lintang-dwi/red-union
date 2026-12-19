@@ -1,16 +1,50 @@
 <script setup lang="ts">
+import { computed, ref } from "vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
+
+type StateFilter = "all" | "active" | "succeeded" | "failed" | "cancelled";
+
+const stateFilter = ref<StateFilter>("all");
+
+const filterTabs: Array<{ id: StateFilter; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "active", label: "Active" },
+  { id: "succeeded", label: "Succeeded" },
+  { id: "failed", label: "Failed" },
+  { id: "cancelled", label: "Cancelled" },
+];
+
+const activeStates = ["queued", "dispatched", "running", "waiting_retry"];
+
+const visibleJobs = computed(() => {
+  if (stateFilter.value === "all") return fleet.filteredJobs;
+  if (stateFilter.value === "active") {
+    return fleet.filteredJobs.filter((j) => activeStates.includes(j.state));
+  }
+  return fleet.filteredJobs.filter((j) => j.state === stateFilter.value);
+});
+
+function nodeHostname(nodeId: string): string {
+  return fleet.nodes.find((n) => n.id === nodeId)?.hostname ?? nodeId;
+}
+
+function badgeClass(state: string): string {
+  if (state === "succeeded") return "ru-badge--healthy";
+  if (state === "failed") return "ru-badge--critical";
+  if (state === "waiting_retry") return "ru-badge--warning";
+  return "";
+}
 </script>
 
 <template>
   <section class="ru-page">
     <header class="ru-page__header">
       <div>
-        <h1 class="ru-page-title">Log</h1>
+        <h1 class="ru-page-title">Jobs</h1>
         <p class="ru-page-subtitle">
-          Real-time operational logs executed on Master local_node or dispatched over RUAP to Agents.
+          Typed operational jobs executed on the Master local node or dispatched over RUAP to Agents.
         </p>
       </div>
       <span
@@ -18,14 +52,29 @@ const fleet = useFleetStore();
         :class="fleet.sseConnected ? 'ru-badge--healthy' : 'ru-badge--warning'"
       >
         <span class="ru-badge__dot" aria-hidden="true" />
-        {{ fleet.sseConnected ? "Live SSE Connected" : "SSE Reconnecting" }}
+        {{ fleet.sseConnected ? "Live SSE connected" : "SSE reconnecting" }}
       </span>
     </header>
 
-    <div v-if="fleet.filteredJobs.length === 0" class="ru-state-box">
-      <p class="ru-state-box__title">No jobs in queue</p>
+    <div class="ru-tabs" role="tablist" aria-label="Filter jobs by state">
+      <button
+        v-for="tab in filterTabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        class="ru-tab"
+        :class="{ 'ru-tab--active': stateFilter === tab.id }"
+        :aria-selected="stateFilter === tab.id"
+        @click="stateFilter = tab.id"
+      >
+        {{ tab.label }}
+      </button>
+    </div>
+
+    <div v-if="visibleJobs.length === 0" class="ru-state-box">
+      <p class="ru-state-box__title">No jobs in this view</p>
       <p class="ru-state-box__desc">
-        Jobs follow queued -> dispatched -> running -> succeeded | failed | waiting_retry | cancelled.
+        Jobs follow queued &rarr; dispatched &rarr; running &rarr; succeeded | failed | waiting_retry | cancelled.
       </p>
     </div>
 
@@ -36,74 +85,33 @@ const fleet = useFleetStore();
             <th>Job ID</th>
             <th>Operation</th>
             <th>State</th>
+            <th>Node</th>
             <th>Actor</th>
             <th>Created</th>
             <th>Error</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="job in fleet.filteredJobs" :key="job.id">
-            <td class="ru-mono">{{ job.id }}</td>
-            <td class="ru-mono">{{ job.operation }}</td>
+          <tr v-for="job in visibleJobs" :key="job.id">
+            <td class="ru-mono ru-muted">{{ job.id.slice(0, 8) }}…</td>
+            <td class="ru-mono"><strong>{{ job.operation }}</strong></td>
             <td>
-              <span
-                class="ru-badge"
-                :class="
-                  job.state === 'succeeded'
-                    ? 'ru-badge--healthy'
-                    : job.state === 'failed'
-                      ? 'ru-badge--critical'
-                      : job.state === 'waiting_retry'
-                        ? 'ru-badge--warning'
-                        : ''
-                "
-              >
+              <span class="ru-badge" :class="badgeClass(job.state)">
                 <span
-                  v-if="job.state === 'running' || job.state === 'queued' || job.state === 'dispatched'"
+                  v-if="activeStates.includes(job.state)"
                   class="ru-spinner"
                   aria-hidden="true"
                 />
                 {{ job.state }}
               </span>
             </td>
+            <td class="ru-mono">{{ nodeHostname(job.node_id) }}</td>
             <td>{{ job.actor }}</td>
-            <td class="ru-mono">{{ job.created_at }}</td>
-            <td>{{ job.error_summary ?? "None" }}</td>
+            <td class="ru-mono ru-muted">{{ job.created_at }}</td>
+            <td class="ru-muted">{{ job.error_summary ?? "—" }}</td>
           </tr>
         </tbody>
       </table>
     </div>
   </section>
 </template>
-
-<style scoped>
-.ru-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.ru-page__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.ru-spinner {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: ru-spin 0.75s linear infinite;
-}
-
-@keyframes ru-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-</style>

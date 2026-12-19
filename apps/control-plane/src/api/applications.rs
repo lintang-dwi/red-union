@@ -9,10 +9,12 @@ use red_union_core::{JobState, NodeRole};
 use red_union_job_engine::{
     enqueue_idempotent_job, execute_typed_operation, transition_job_state, EnqueueJobInput,
 };
+use red_union_operation_executor::{AllowedBinary, CommandOutput, CommandSpec};
 use red_union_operation_registry::{ManagedAppId, TypedOperation};
 use red_union_package_manager::load_manifests_from_dir;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::api::auth::AuthUser;
@@ -461,14 +463,16 @@ pub async fn get_status(
     }
 
     let unit = systemd_unit_for(app_id);
-    let output = tokio::process::Command::new("systemctl")
-        .args([
-            "show",
-            unit,
-            "--property=ActiveState,MainPID,UnitFileState,ActiveEnterTimestamp",
-        ])
-        .output()
-        .await;
+    let status_spec = CommandSpec {
+        binary: AllowedBinary::Systemctl,
+        args: vec![
+            "show".into(),
+            unit.to_string(),
+            "--property=ActiveState,MainPID,UnitFileState,ActiveEnterTimestamp".into(),
+        ],
+        timeout: Duration::from_secs(10),
+    };
+    let output = state.runner.run(&status_spec).await;
 
     let mut active_state = "unknown".to_string();
     let mut pid: Option<u32> = None;
@@ -476,8 +480,7 @@ pub async fn get_status(
     let mut active_since: Option<String> = None;
 
     if let Ok(output) = output {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
+        for line in output.stdout.lines() {
             if let Some((k, v)) = line.split_once('=') {
                 match k {
                     "ActiveState" => {
@@ -510,19 +513,19 @@ pub async fn get_status(
     };
 
     let version = if app_id == ManagedAppId::Nginx {
-        tokio::process::Command::new("nginx")
-            .arg("-v")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| {
-                let s = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                if s.is_empty() {
-                    None
-                } else {
-                    Some(s)
-                }
-            })
+        let version_spec = CommandSpec {
+            binary: AllowedBinary::Nginx,
+            args: vec!["-v".into()],
+            timeout: Duration::from_secs(10),
+        };
+        state.runner.run(&version_spec).await.ok().and_then(|o| {
+            let s = o.stderr.trim().to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        })
     } else {
         None
     };
@@ -582,12 +585,24 @@ pub async fn get_logs(
 
     if log_type == "service" {
         let unit = systemd_unit_for(app_id);
-        let output = tokio::process::Command::new("journalctl")
-            .args(["-u", unit, "-n", "100", "--no-pager"])
-            .output()
+        let spec = CommandSpec {
+            binary: AllowedBinary::Journalctl,
+            args: vec![
+                "-u".into(),
+                unit.to_string(),
+                "-n".into(),
+                "100".into(),
+                "--no-pager".into(),
+            ],
+            timeout: Duration::from_secs(15),
+        };
+        let output = state
+            .runner
+            .run(&spec)
             .await
             .map_err(|e| ApiError::Internal(format!("journalctl failed: {e}")))?;
-        let lines = String::from_utf8_lossy(&output.stdout)
+        let lines = output
+            .stdout
             .lines()
             .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
             .map(str::to_string)
@@ -618,14 +633,20 @@ pub async fn get_logs(
         })?
     };
 
-    let output = tokio::process::Command::new("tail")
-        .args(["-n", "100", path])
-        .output()
+    let spec = CommandSpec {
+        binary: AllowedBinary::Tail,
+        args: vec!["-n".into(), "100".into(), path.to_string()],
+        timeout: Duration::from_secs(15),
+    };
+    let output = state
+        .runner
+        .run(&spec)
         .await
         .map_err(|e| ApiError::Internal(format!("failed to read log: {e}")))?;
 
-    let lines = if output.status.success() {
-        String::from_utf8_lossy(&output.stdout)
+    let lines = if output.exit_code == 0 {
+        output
+            .stdout
             .lines()
             .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
             .map(str::to_string)
@@ -923,10 +944,12 @@ pub async fn get_redis_info(
         )));
     }
 
-    let output = tokio::process::Command::new("/usr/bin/redis-cli")
-        .arg("INFO")
-        .output()
-        .await;
+    let info_spec = CommandSpec {
+        binary: AllowedBinary::RedisCli,
+        args: vec!["INFO".into()],
+        timeout: Duration::from_secs(10),
+    };
+    let output = state.runner.run(&info_spec).await;
 
     let mut resp = RedisInfoResponse {
         node_id: target.id,
@@ -953,19 +976,17 @@ pub async fn get_redis_info(
         resp.message = Some("redis-cli binary not available on Master host.".to_string());
         return Ok(Json(resp));
     };
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        resp.message = Some(if stderr.contains("NOAUTH") {
-            "Redis requires authentication.".to_string()
+    if out.exit_code != 0 {
+        if out.stderr.contains("NOAUTH") {
+            resp.message = Some("Redis requires authentication.".to_string());
         } else {
-            "Redis instance is unreachable.".to_string()
-        });
+            resp.message = Some("Redis instance is unreachable.".to_string());
+        }
         return Ok(Json(resp));
     }
 
     resp.available = true;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in stdout.lines() {
+    for line in out.stdout.lines() {
         if let Some((k, v)) = line.trim().split_once(':') {
             match k {
                 "redis_version" => resp.redis_version = Some(v.to_string()),
@@ -1130,24 +1151,31 @@ pub async fn get_db_server_status(
         message: None,
     };
 
-    let output = tokio::process::Command::new("/usr/bin/mysql")
-        .args(["-N", "-B", "-e", "SHOW GLOBAL STATUS; SHOW VARIABLES LIKE 'max_connections'; SHOW VARIABLES LIKE 'version';"])
-        .output()
-        .await;
+    let status_spec = CommandSpec {
+        binary: AllowedBinary::Mysql,
+        args: vec![
+            "-N".into(),
+            "-B".into(),
+            "-e".into(),
+            "SHOW GLOBAL STATUS; SHOW VARIABLES LIKE 'max_connections'; SHOW VARIABLES LIKE 'version';"
+                .into(),
+        ],
+        timeout: Duration::from_secs(15),
+    };
+    let output = state.runner.run(&status_spec).await;
 
     let Ok(out) = output else {
         resp.message = Some("mysql client binary not available on Master host.".to_string());
         return Ok(Json(resp));
     };
-    if !out.status.success() {
+    if out.exit_code != 0 {
         resp.message =
             Some("Database server is unreachable or requires authentication.".to_string());
         return Ok(Json(resp));
     }
 
     resp.available = true;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in stdout.lines() {
+    for line in out.stdout.lines() {
         if let Some((k, v)) = line.split_once('\t') {
             match k.trim() {
                 "Uptime" => resp.uptime = v.trim().parse().ok(),
@@ -1200,60 +1228,112 @@ pub struct DeleteRedisKeyQuery {
     pub key: String,
 }
 
+/// Rejects empty keys, keys that could be parsed as redis-cli options, and
+/// oversized keys before they are passed as process arguments.
+fn validate_redis_key(key: &str) -> Result<(), ApiError> {
+    if key.is_empty() || key.starts_with('-') || key.len() > 512 {
+        return Err(ApiError::BadRequest(
+            "key must be non-empty, must not start with '-', and must be at most 512 bytes".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Runs `redis-cli` with the restricted executor (allowlisted binary, timeout,
+/// bounded output) instead of spawning raw processes.
+async fn run_redis_cli(state: &AppState, args: Vec<String>) -> Result<CommandOutput, ApiError> {
+    let spec = CommandSpec {
+        binary: AllowedBinary::RedisCli,
+        args,
+        timeout: Duration::from_secs(15),
+    };
+    state
+        .runner
+        .run(&spec)
+        .await
+        .map_err(|e| ApiError::Internal(format!("redis-cli failed: {e}")))
+}
+
 /// `GET /api/v1/redis/keys` — Lists keys in a Redis logical DB (`0..=15`) via `redis-cli`.
 pub async fn list_redis_keys(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Query(query): Query<RedisKeysQuery>,
 ) -> Result<Json<RedisKeysResponse>, ApiError> {
+    principal.require(Permission::ReadApplications)?;
     let db = query.db.unwrap_or(0).min(15);
     let db_str = db.to_string();
     let filter = query.q.as_deref().unwrap_or("").trim().to_lowercase();
 
-    let output = tokio::process::Command::new("redis-cli")
-        .args(["-n", &db_str, "--scan", "--count", "100"])
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("redis-cli failed: {e}")))?;
+    let scan = run_redis_cli(
+        &state,
+        vec![
+            "-n".into(),
+            db_str.clone(),
+            "--scan".into(),
+            "--count".into(),
+            "100".into(),
+        ],
+    )
+    .await?;
 
-    if !output.status.success() {
+    if scan.exit_code != 0 {
         return Ok(Json(RedisKeysResponse {
             db,
             keys: Vec::new(),
         }));
     }
 
-    let mut keys = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines().take(100) {
-        let key = line.trim().to_string();
-        if key.is_empty() || (!filter.is_empty() && !key.to_lowercase().contains(&filter)) {
-            continue;
-        }
-        let val_out = tokio::process::Command::new("redis-cli")
-            .args(["-n", &db_str, "GET", &key])
-            .output()
-            .await
-            .ok();
-        let value = val_out
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        let ttl_out = tokio::process::Command::new("redis-cli")
-            .args(["-n", &db_str, "TTL", &key])
-            .output()
-            .await
-            .ok();
-        let ttl = ttl_out
-            .and_then(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim()
-                    .parse::<i64>()
-                    .ok()
-            })
-            .unwrap_or(-1);
+    let names: Vec<String> = scan
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|k| !k.is_empty() && (filter.is_empty() || k.to_lowercase().contains(&filter)))
+        .take(100)
+        .map(str::to_string)
+        .collect();
 
+    if names.is_empty() {
+        return Ok(Json(RedisKeysResponse {
+            db,
+            keys: Vec::new(),
+        }));
+    }
+
+    // Batch lookups so the request costs 2 redis-cli processes instead of 2 per key.
+    let mut mget_args = vec!["-n".to_string(), db_str.clone(), "MGET".to_string()];
+    mget_args.extend(names.iter().cloned());
+    let values: Vec<String> = match run_redis_cli(&state, mget_args).await {
+        Ok(out) if out.exit_code == 0 => out.stdout.lines().map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+
+    let ttl_script =
+        "local r = {} for i, k in ipairs(KEYS) do r[i] = redis.call('TTL', k) end return r";
+    let mut ttl_args = vec![
+        "-n".to_string(),
+        db_str,
+        "EVAL".to_string(),
+        ttl_script.to_string(),
+        names.len().to_string(),
+    ];
+    ttl_args.extend(names.iter().cloned());
+    let ttls: Vec<i64> = match run_redis_cli(&state, ttl_args).await {
+        Ok(out) if out.exit_code == 0 => out
+            .stdout
+            .lines()
+            .map(|l| l.trim().parse::<i64>().unwrap_or(-1))
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let mut keys = Vec::with_capacity(names.len());
+    for (i, key) in names.into_iter().enumerate() {
         keys.push(RedisKeyEntry {
             key,
-            value,
+            value: values.get(i).cloned().unwrap_or_default(),
             key_type: "string".to_string(),
-            ttl,
+            ttl: ttls.get(i).copied().unwrap_or(-1),
         });
     }
 
@@ -1262,16 +1342,18 @@ pub async fn list_redis_keys(
 
 /// `POST /api/v1/redis/keys` — Sets a Redis key in a logical DB (`0..=15`).
 pub async fn set_redis_key(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Json(req): Json<SetRedisKeyRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let db = req.db.unwrap_or(0).min(15).to_string();
+    principal.require(Permission::ManageApplicationConfig)?;
+    let db = req.db.unwrap_or(0).min(15);
+    let db_str = db.to_string();
     let key = req.key.trim();
-    if key.is_empty() {
-        return Err(ApiError::BadRequest("key must not be empty".to_string()));
-    }
+    validate_redis_key(key)?;
     let mut args = vec![
         "-n".to_string(),
-        db,
+        db_str,
         "SET".to_string(),
         key.to_string(),
         req.value,
@@ -1282,36 +1364,62 @@ pub async fn set_redis_key(
             args.push(ttl.to_string());
         }
     }
-    let output = tokio::process::Command::new("redis-cli")
-        .args(&args)
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("redis-cli SET failed: {e}")))?;
+    let output = run_redis_cli(&state, args).await?;
 
-    if !output.status.success() {
-        return Err(ApiError::Internal(
-            String::from_utf8_lossy(&output.stderr).to_string(),
-        ));
+    if output.exit_code != 0 {
+        return Err(ApiError::Internal(output.stderr));
     }
+
+    let _ = record_event(
+        &state.db,
+        &principal.username,
+        None,
+        "redis.key_set",
+        &serde_json::json!({ "db": db, "key": key }),
+        "succeeded",
+        None,
+    )
+    .await;
+
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// `DELETE /api/v1/redis/keys` — Deletes a Redis key from a logical DB (`0..=15`).
 pub async fn delete_redis_key(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
     Query(query): Query<DeleteRedisKeyQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let db = query.db.unwrap_or(0).min(15).to_string();
-    let output = tokio::process::Command::new("redis-cli")
-        .args(["-n", &db, "DEL", query.key.trim()])
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("redis-cli DEL failed: {e}")))?;
+    principal.require(Permission::ManageApplicationConfig)?;
+    let db = query.db.unwrap_or(0).min(15);
+    let key = query.key.trim();
+    validate_redis_key(key)?;
+    let output = run_redis_cli(
+        &state,
+        vec![
+            "-n".to_string(),
+            db.to_string(),
+            "DEL".to_string(),
+            key.to_string(),
+        ],
+    )
+    .await?;
 
-    if !output.status.success() {
-        return Err(ApiError::Internal(
-            String::from_utf8_lossy(&output.stderr).to_string(),
-        ));
+    if output.exit_code != 0 {
+        return Err(ApiError::Internal(output.stderr));
     }
+
+    let _ = record_event(
+        &state.db,
+        &principal.username,
+        None,
+        "redis.key_delete",
+        &serde_json::json!({ "db": db, "key": key }),
+        "succeeded",
+        None,
+    )
+    .await;
+
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -1385,11 +1493,12 @@ async fn resolve_canonical_vhost_path(
 
 /// `GET /api/v1/websites/{slug}/vhost?engine=nginx|apache|rewrite`
 pub async fn get_website_vhost(
-    _auth: crate::api::auth::AuthUser,
+    AuthUser(principal): AuthUser,
     State(state): State<AppState>,
     Path(slug): Path<String>,
     Query(query): Query<WebsiteVhostQuery>,
 ) -> Result<Json<WebsiteVhostResponse>, ApiError> {
+    principal.require(Permission::ReadApplications)?;
     let engine = query.engine.as_deref().unwrap_or("nginx");
     let (path, _) = resolve_canonical_vhost_path(&state.db, &slug, engine).await?;
     let content = tokio::fs::read_to_string(&path)
@@ -1412,11 +1521,12 @@ pub struct VhostSaveResponse {
 
 /// `PUT /api/v1/websites/{slug}/vhost`
 pub async fn save_website_vhost(
-    _auth: crate::api::auth::AuthUser,
+    AuthUser(principal): AuthUser,
     State(state): State<AppState>,
     Path(slug): Path<String>,
     Json(req): Json<SaveWebsiteVhostRequest>,
 ) -> Result<Json<VhostSaveResponse>, ApiError> {
+    principal.require(Permission::ManageApplicationConfig)?;
     let (path, is_suspended) = resolve_canonical_vhost_path(&state.db, &slug, &req.engine).await?;
     let existing = tokio::fs::read_to_string(&path).await.ok();
     let tmp_path = format!("{path}.ru-tmp");
@@ -1429,31 +1539,39 @@ pub async fn save_website_vhost(
 
     let (valid, output) = match req.engine.as_str() {
         "nginx" => {
-            let out = tokio::process::Command::new("nginx")
-                .args(["-t"])
-                .output()
+            let test_spec = CommandSpec {
+                binary: AllowedBinary::Nginx,
+                args: vec!["-t".into()],
+                timeout: Duration::from_secs(30),
+            };
+            let out = state
+                .runner
+                .run(&test_spec)
                 .await
                 .map_err(|e| ApiError::Internal(format!("nginx -t failed: {e}")))?;
-            let ok = out.status.success();
-            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let ok = out.exit_code == 0;
+            let msg = out.stderr.trim().to_string();
             if ok && !is_suspended {
-                let _ = tokio::process::Command::new("systemctl")
-                    .args(["reload", "nginx"])
-                    .output()
-                    .await;
+                let reload_spec = CommandSpec {
+                    binary: AllowedBinary::Systemctl,
+                    args: vec!["reload".into(), "nginx".into()],
+                    timeout: Duration::from_secs(30),
+                };
+                let _ = state.runner.run(&reload_spec).await;
             }
             (ok, msg)
         }
         "apache" => {
-            let out = tokio::process::Command::new("apache2ctl")
-                .args(["configtest"])
-                .output()
-                .await
-                .map_err(|e| ApiError::Internal(format!("apache2ctl configtest failed: {e}")))?;
-            (
-                out.status.success(),
-                String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            )
+            let test_spec = CommandSpec {
+                binary: AllowedBinary::Apache2Ctl,
+                args: vec!["configtest".into()],
+                timeout: Duration::from_secs(30),
+            };
+            let out =
+                state.runner.run(&test_spec).await.map_err(|e| {
+                    ApiError::Internal(format!("apache2ctl configtest failed: {e}"))
+                })?;
+            (out.exit_code == 0, out.stderr.trim().to_string())
         }
         _ => (true, "Rewrite rules saved".to_string()),
     };
@@ -1462,109 +1580,35 @@ pub async fn save_website_vhost(
         if let Some(prev) = existing {
             let _ = tokio::fs::write(&path, prev).await;
         }
+        let _ = record_event(
+            &state.db,
+            &principal.username,
+            None,
+            "website.vhost_save",
+            &serde_json::json!({ "slug": slug, "engine": req.engine }),
+            "failed",
+            Some(&output),
+        )
+        .await;
         return Err(ApiError::BadRequest(format!(
             "vhost validation failed (rolled back): {output}"
         )));
     }
 
+    let _ = record_event(
+        &state.db,
+        &principal.username,
+        None,
+        "website.vhost_save",
+        &serde_json::json!({ "slug": slug, "engine": req.engine }),
+        "succeeded",
+        None,
+    )
+    .await;
+
     Ok(Json(VhostSaveResponse {
         slug,
         valid,
         output,
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct WebsiteLogsQuery {
-    #[serde(rename = "type")]
-    pub log_type: Option<String>,
-    pub limit: Option<usize>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct WebsiteLogsResponse {
-    pub slug: String,
-    pub log_type: String,
-    pub lines: Vec<String>,
-    pub returned_count: usize,
-    pub truncated: bool,
-}
-
-fn redact_log_line(line: &str) -> String {
-    let mut out = line.to_string();
-    if let Some(idx) = out.to_lowercase().find("bearer ") {
-        out.replace_range(idx + 7.., "[REDACTED]");
-    }
-    if let Some(idx) = out.to_lowercase().find("password=") {
-        out.replace_range(idx + 9.., "[REDACTED]");
-    }
-    out
-}
-
-/// `GET /api/v1/websites/{slug}/logs?type=access|error&limit=100`
-pub async fn get_website_logs(
-    _auth: crate::api::auth::AuthUser,
-    State(state): State<AppState>,
-    Path(slug): Path<String>,
-    Query(query): Query<WebsiteLogsQuery>,
-) -> Result<Json<WebsiteLogsResponse>, ApiError> {
-    if slug.is_empty()
-        || !slug
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return Err(ApiError::BadRequest("invalid site slug".to_string()));
-    }
-
-    let exists: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM websites WHERE site_slug = ?1 LIMIT 1")
-            .bind(&slug)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| ApiError::Internal(format!("failed to query website: {e}")))?;
-    if exists.is_none() {
-        return Err(ApiError::NotFound(format!("website '{slug}' not found")));
-    }
-
-    let log_type = match query.log_type.as_deref().unwrap_or("access") {
-        "access" => "access",
-        "error" => "error",
-        other => {
-            return Err(ApiError::BadRequest(format!(
-                "invalid log type '{other}' (allowed: access, error)"
-            )));
-        }
-    };
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let path = format!("/var/www/red-union/{slug}/logs/{log_type}.log");
-
-    let limit_arg = (limit + 1).to_string();
-    let output = tokio::process::Command::new("tail")
-        .args(["-n", &limit_arg, &path])
-        .output()
-        .await
-        .map_err(|e| ApiError::Internal(format!("failed to read website log: {e}")))?;
-
-    let mut lines: Vec<String> = if output.status.success() {
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(redact_log_line)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let truncated = lines.len() > limit;
-    if truncated {
-        lines.truncate(limit);
-    }
-    let returned_count = lines.len();
-
-    Ok(Json(WebsiteLogsResponse {
-        slug,
-        log_type: log_type.to_string(),
-        lines,
-        returned_count,
-        truncated,
     }))
 }
