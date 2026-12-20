@@ -1,11 +1,12 @@
 //! Confined File Manager API (aaPanel-style "Files" backend).
 //!
-//! Live read endpoints execute directly on the Master node inside the
-//! configured `RED_UNION_FILE_ROOTS` allowlist. Mutating endpoints run through
-//! typed `operation-registry` operations: executed inline on the Master through
-//! the restricted executor, or queued as jobs for remote Agents.
+//! Live read and upload endpoints execute inline on the Master node or
+//! dispatch through signed RUAP jobs on enrolled online Worker Agents. Mutating
+//! endpoints run through typed `operation-registry` operations on both Master
+//! (`local_node`) and remote Agents.
 
 use std::path::Path;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
@@ -14,14 +15,16 @@ use axum::response::Response;
 use axum::Json;
 use base64::Engine as _;
 use chrono::Utc;
-use red_union_audit::record_event;
+use red_union_audit::{record_event, sanitize_json};
 use red_union_auth::Permission;
 use red_union_core::NodeRole;
 use red_union_file_manager::{
-    self as fm, ContentSearchResult, DirListing, DirSize, FilePreview, FileRoots, NameSearchResult,
-    RecycleItem, MAX_UPLOAD_BYTES,
+    self as fm, ContentSearchResult, DirListing, DirSize, FileError, FilePreview, FileRoots,
+    NameSearchResult, RecycleItem, MAX_UPLOAD_BYTES,
 };
+use red_union_job_engine::{enqueue_idempotent_job, EnqueueJobInput};
 use red_union_operation_registry::TypedOperation;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
@@ -153,7 +156,7 @@ pub struct EmptyRecycleRequest {
     pub root: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct FileRootsResponse {
     pub roots: Vec<String>,
 }
@@ -204,15 +207,28 @@ pub struct FavoriteRequest {
     pub path: String,
 }
 
-/// `GET /api/v1/files/roots` — Lists configured allowlisted file roots.
+/// `GET /api/v1/files/roots` — Lists configured file roots for the selected node.
 pub async fn list_file_roots(
     State(state): State<AppState>,
     AuthUser(principal): AuthUser,
+    Query(query): Query<NodeQuery>,
 ) -> Result<Json<FileRootsResponse>, ApiError> {
     principal.require(Permission::ReadApplications)?;
-    Ok(Json(FileRootsResponse {
-        roots: state.file_roots.display_roots(),
-    }))
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    if matches!(target.role, NodeRole::Master) {
+        return Ok(Json(FileRootsResponse {
+            roots: state.file_roots.display_roots(),
+        }));
+    }
+    let resp: FileRootsResponse = run_agent_file_query(
+        &state,
+        &target,
+        &principal.username,
+        TypedOperation::FileRoots,
+        15,
+    )
+    .await?;
+    Ok(Json(resp))
 }
 
 /// `GET /api/v1/files` — Lists a directory inside the allowed roots.
@@ -222,15 +238,27 @@ pub async fn list_files(
     Query(query): Query<FileListQuery>,
 ) -> Result<Json<DirListing>, ApiError> {
     principal.require(Permission::ReadApplications)?;
-    require_master_for_live_files(&state, query.node_id).await?;
-    let default_path = default_root_path(&state.file_roots)?;
-    let path = query.path.unwrap_or(default_path);
-    let listing = fm::list_directory(
-        &state.file_roots,
-        Path::new(&path),
-        query.page.unwrap_or(1),
-        query.per_page.unwrap_or(DEFAULT_PER_PAGE),
-    )?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    let page = query.page.unwrap_or(1);
+    let per_page = query.per_page.unwrap_or(DEFAULT_PER_PAGE);
+    if matches!(target.role, NodeRole::Master) {
+        let default_path = default_root_path(&state.file_roots)?;
+        let path = query.path.unwrap_or(default_path);
+        let listing = fm::list_directory(&state.file_roots, Path::new(&path), page, per_page)?;
+        return Ok(Json(listing));
+    }
+    let listing: DirListing = run_agent_file_query(
+        &state,
+        &target,
+        &principal.username,
+        TypedOperation::FileList {
+            path: query.path,
+            page,
+            per_page,
+        },
+        15,
+    )
+    .await?;
     Ok(Json(listing))
 }
 
@@ -241,8 +269,19 @@ pub async fn file_size(
     Query(query): Query<FilePathQuery>,
 ) -> Result<Json<DirSize>, ApiError> {
     principal.require(Permission::ReadApplications)?;
-    require_master_for_live_files(&state, query.node_id).await?;
-    let size = fm::calculate_directory_size(&state.file_roots, Path::new(&query.path))?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    if matches!(target.role, NodeRole::Master) {
+        let size = fm::calculate_directory_size(&state.file_roots, Path::new(&query.path))?;
+        return Ok(Json(size));
+    }
+    let size: DirSize = run_agent_file_query(
+        &state,
+        &target,
+        &principal.username,
+        TypedOperation::FileDirSize { path: query.path },
+        30,
+    )
+    .await?;
     Ok(Json(size))
 }
 
@@ -253,13 +292,29 @@ pub async fn file_content(
     Query(query): Query<FilePathQuery>,
 ) -> Result<Json<FilePreview>, ApiError> {
     principal.require(Permission::ManageApplicationConfig)?;
-    require_master_for_live_files(&state, query.node_id).await?;
-    let preview = fm::read_file(
-        &state.file_roots,
-        Path::new(&query.path),
-        fm::MAX_TEXT_PREVIEW_BYTES,
-    )?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    if matches!(target.role, NodeRole::Master) {
+        let preview = fm::read_file(
+            &state.file_roots,
+            Path::new(&query.path),
+            fm::MAX_TEXT_PREVIEW_BYTES,
+        )?;
+        return Ok(Json(preview));
+    }
+    let preview: FilePreview = run_agent_file_query(
+        &state,
+        &target,
+        &principal.username,
+        TypedOperation::FileRead { path: query.path },
+        15,
+    )
+    .await?;
     Ok(Json(preview))
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadPayload {
+    bytes_base64: String,
 }
 
 /// `GET /api/v1/files/download` — Downloads raw bytes from a file.
@@ -269,12 +324,28 @@ pub async fn file_download(
     Query(query): Query<FilePathQuery>,
 ) -> Result<Response, ApiError> {
     principal.require(Permission::ManageApplicationConfig)?;
-    require_master_for_live_files(&state, query.node_id).await?;
-    let bytes = fm::read_bytes(
-        &state.file_roots,
-        Path::new(&query.path),
-        MAX_DOWNLOAD_BYTES,
-    )?;
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    let bytes = if matches!(target.role, NodeRole::Master) {
+        fm::read_bytes(
+            &state.file_roots,
+            Path::new(&query.path),
+            MAX_DOWNLOAD_BYTES,
+        )?
+    } else {
+        let payload: DownloadPayload = run_agent_file_query(
+            &state,
+            &target,
+            &principal.username,
+            TypedOperation::FileDownload {
+                path: query.path.clone(),
+            },
+            30,
+        )
+        .await?;
+        base64::engine::general_purpose::STANDARD
+            .decode(payload.bytes_base64.as_bytes())
+            .map_err(|_| ApiError::Internal("invalid base64 payload from agent".into()))?
+    };
 
     let file_name = Path::new(&query.path)
         .file_name()
@@ -327,11 +398,28 @@ pub async fn file_search(
             ))
         }
     }
-    require_master_for_live_files(&state, query.node_id).await?;
-    let default_path = default_root_path(&state.file_roots)?;
-    let base = query.path.unwrap_or(default_path);
+    let target = resolve_target_node(&state.db, query.node_id).await?;
     let include_subdirs = query.include_subdirs.unwrap_or(false);
     let limit = query.limit.unwrap_or(100);
+    if !matches!(target.role, NodeRole::Master) {
+        let value: serde_json::Value = run_agent_file_query(
+            &state,
+            &target,
+            &principal.username,
+            TypedOperation::FileSearch {
+                path: query.path,
+                query: query.q,
+                mode: mode.to_string(),
+                include_subdirs,
+                limit,
+            },
+            30,
+        )
+        .await?;
+        return Ok(Json(value));
+    }
+    let default_path = default_root_path(&state.file_roots)?;
+    let base = query.path.unwrap_or(default_path);
 
     let value = match mode {
         "name" => {
@@ -498,14 +586,14 @@ pub async fn protect_file(
     Ok(Json(response))
 }
 
-/// `POST /api/v1/files/upload` — Master-local base64 upload (content never enters job params).
+/// `POST /api/v1/files/upload` — Base64 upload on Master or enrolled Worker Agent.
 pub async fn upload_file(
     State(state): State<AppState>,
     AuthUser(principal): AuthUser,
     Json(req): Json<UploadRequest>,
 ) -> Result<Json<UploadResponse>, ApiError> {
     principal.require(Permission::DispatchHostingJob)?;
-    let target_node = require_master_for_live_files(&state, req.node_id).await?;
+    let target_node = resolve_target_node(&state.db, req.node_id).await?;
 
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(req.content_base64.as_bytes())
@@ -514,6 +602,46 @@ pub async fn upload_file(
         return Err(ApiError::BadRequest(format!(
             "Upload exceeds the {MAX_UPLOAD_BYTES} byte limit."
         )));
+    }
+
+    if !matches!(target_node.role, NodeRole::Master) {
+        let overwrite = req.overwrite.unwrap_or(false);
+        let op = TypedOperation::FileUpload {
+            directory: req.directory.clone(),
+            filename: req.filename.clone(),
+            content_base64: req.content_base64,
+            overwrite,
+        };
+        #[derive(Deserialize)]
+        struct AgentUploadPayload {
+            path: String,
+            filename: String,
+            size: usize,
+            message: String,
+        }
+        let payload: AgentUploadPayload =
+            run_agent_file_query(&state, &target_node, &principal.username, op, 60).await?;
+        let sanitized = serde_json::json!({
+            "directory": req.directory,
+            "filename": req.filename,
+            "size": payload.size,
+        });
+        record_event(
+            &state.db,
+            &principal.username,
+            Some(target_node.id),
+            "file.upload",
+            &sanitized,
+            "succeeded",
+            None,
+        )
+        .await?;
+        return Ok(Json(UploadResponse {
+            path: payload.path,
+            filename: payload.filename,
+            size: payload.size,
+            message: payload.message,
+        }));
     }
 
     let target_path =
@@ -604,9 +732,25 @@ pub async fn list_recycle_bin(
     Query(query): Query<NodeQuery>,
 ) -> Result<Json<RecycleBinResponse>, ApiError> {
     principal.require(Permission::ReadApplications)?;
-    require_master_for_live_files(&state, query.node_id).await?;
-    let items = fm::list_recycle_bin(&state.file_roots)?;
-    Ok(Json(RecycleBinResponse { items }))
+    let target = resolve_target_node(&state.db, query.node_id).await?;
+    if matches!(target.role, NodeRole::Master) {
+        let items = fm::list_recycle_bin(&state.file_roots)?;
+        return Ok(Json(RecycleBinResponse { items }));
+    }
+    let items: RecycleBinPayload = run_agent_file_query(
+        &state,
+        &target,
+        &principal.username,
+        TypedOperation::FileRecycleList,
+        15,
+    )
+    .await?;
+    Ok(Json(RecycleBinResponse { items: items.items }))
+}
+
+#[derive(Debug, Deserialize)]
+struct RecycleBinPayload {
+    items: Vec<RecycleItem>,
 }
 
 /// `POST /api/v1/files/recycle-bin/restore` — Restores a recycle bin entry.
@@ -757,18 +901,130 @@ fn default_root_path(roots: &FileRoots) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::BadRequest("No file roots are configured.".to_string()))
 }
 
-async fn require_master_for_live_files(
+async fn ensure_agent_online_and_enrolled(
     state: &AppState,
-    node_id: Option<Uuid>,
-) -> Result<NodeTarget, ApiError> {
-    let target = resolve_target_node(&state.db, node_id).await?;
-    if !matches!(target.role, NodeRole::Master) {
+    target: &NodeTarget,
+) -> Result<(), ApiError> {
+    if target.status != "online" {
         return Err(ApiError::ApplicationUnavailable(format!(
-            "Live file browsing is only available on the Master node; operations for Worker '{}' are queued as jobs.",
+            "Worker '{}' is currently '{}'; live file operations require an online Agent.",
+            target.hostname, target.status
+        )));
+    }
+    let has_cred: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM agent_credentials WHERE node_id = ?1 AND revoked_at IS NULL LIMIT 1",
+    )
+    .bind(target.id.to_string())
+    .fetch_optional(&state.db)
+    .await?;
+    if has_cred.is_none() {
+        return Err(ApiError::ApplicationUnavailable(format!(
+            "Worker '{}' has no active RUAP enrollment; enroll the Agent before browsing files.",
             target.hostname
         )));
     }
-    Ok(target)
+    Ok(())
+}
+
+async fn run_agent_file_query<T: DeserializeOwned>(
+    state: &AppState,
+    target: &NodeTarget,
+    actor: &str,
+    op: TypedOperation,
+    timeout_secs: i64,
+) -> Result<T, ApiError> {
+    op.validate()?;
+    ensure_agent_online_and_enrolled(state, target).await?;
+
+    let op_name = op.operation_name();
+    let raw = op
+        .params_value()
+        .map_err(|e| ApiError::Internal(format!("serialize operation params: {e}")))?;
+    let is_upload = op_name == "file.upload";
+    let stored_params = if is_upload {
+        serde_json::json!({ "ephemeral": true })
+    } else {
+        sanitize_json(&raw)
+    };
+    let stored_str = serde_json::to_string(&stored_params)
+        .map_err(|e| ApiError::Internal(format!("encode operation params: {e}")))?;
+
+    let mut rx = state.job_bus.subscribe();
+    let idempotency_key = Uuid::new_v4().to_string();
+    let (job, _created) = enqueue_idempotent_job(
+        &state.db,
+        &state.job_bus,
+        EnqueueJobInput {
+            node_id: target.id,
+            idempotency_key: &idempotency_key,
+            operation: op_name,
+            sanitized_params_json: &stored_str,
+            actor,
+            timeout_secs,
+        },
+    )
+    .await?;
+
+    if is_upload {
+        state.ephemeral_job_params.write().await.insert(
+            (job.id, target.id),
+            (raw, Utc::now() + chrono::Duration::minutes(5)),
+        );
+    }
+
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(timeout_secs.clamp(5, 30) as u64);
+    loop {
+        let row =
+            sqlx::query("SELECT state, result_json, error_summary FROM jobs WHERE id = ?1 LIMIT 1")
+                .bind(job.id.to_string())
+                .fetch_optional(&state.db)
+                .await?
+                .ok_or_else(|| ApiError::Internal("queued agent file job disappeared".into()))?;
+        let job_state: String = row.try_get("state")?;
+        if job_state == "succeeded" {
+            let result_json: Option<String> = row.try_get("result_json")?;
+            let raw_json = result_json
+                .ok_or_else(|| ApiError::Internal("agent job returned no payload".into()))?;
+            let parsed = serde_json::from_str::<T>(&raw_json)
+                .map_err(|e| ApiError::Internal(format!("invalid agent file payload: {e}")))?;
+            return Ok(parsed);
+        }
+        if job_state == "failed" || job_state == "cancelled" {
+            let summary: Option<String> = row.try_get("error_summary")?;
+            return Err(map_agent_file_error(
+                summary.as_deref().unwrap_or("agent file operation failed"),
+            ));
+        }
+
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(ApiError::ApplicationUnavailable(format!(
+                "Timed out waiting for Worker '{}' to respond to '{op_name}'.",
+                target.hostname
+            )));
+        }
+
+        match tokio::time::timeout(remaining.min(Duration::from_millis(500)), rx.recv()).await {
+            Ok(Ok(ev)) if ev.job_id == job.id && ev.state.is_terminal() => continue,
+            _ => continue,
+        }
+    }
+}
+
+fn map_agent_file_error(message: &str) -> ApiError {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("outside allowed roots") || lower.contains("forbidden traversal") {
+        ApiError::from(FileError::DisallowedPath)
+    } else if lower.contains("protected (read-only)") {
+        ApiError::Forbidden(message.to_string())
+    } else if lower.contains("not found:") {
+        ApiError::NotFound(message.to_string())
+    } else if lower.contains("conflict:") {
+        ApiError::Conflict(message.to_string())
+    } else {
+        ApiError::BadRequest(message.to_string())
+    }
 }
 
 async fn run_file_op(

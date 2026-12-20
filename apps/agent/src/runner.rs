@@ -176,7 +176,9 @@ pub async fn verify_and_execute_signed_job(
                     idempotency_key: job.idempotency_key.clone(),
                     state: JobState::Succeeded,
                     output_summary: Some(res.summary),
-                    result_data: res.output.and_then(|o| serde_json::to_value(o).ok()),
+                    result_data: res
+                        .data
+                        .or_else(|| res.output.and_then(|o| serde_json::to_value(o).ok())),
                     error_summary: None,
                     reported_at: Utc::now(),
                 },

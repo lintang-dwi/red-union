@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 import type { RedisKeyEntry } from "@/types/api";
@@ -20,7 +21,6 @@ const dbTabs: Array<{ id: DbTab; label: string }> = [
 ];
 
 /* ---------- SQL engine operations (typed jobs) ---------- */
-const engineAction = ref<"status" | "start" | "stop" | "reload" | "restart" | "enable" | "disable">("status");
 const dbName = ref("");
 const dbUsername = ref("");
 const dbPassword = ref("");
@@ -55,27 +55,80 @@ async function dispatchDb(
   }
 }
 
-function submitCreateDatabase(): void {
+const showAddDbModal = ref(false);
+const phpMyAdminUrl = computed(() => {
+  const host = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
+  return `http://${host}:8088/`;
+});
+interface TrackedDatabase {
+  name: string;
+  username: string;
+  host: string;
+  engine: DbTab;
+}
+const trackedDatabases = ref<TrackedDatabase[]>([]);
+
+async function loadDatabases(): Promise<void> {
+  if (!fleet.authToken || activeTab.value === "redis") return;
+  try {
+    const res = await controlPlaneApi.listDatabases(fleet.authToken, {
+      node_id: fleet.targetNodeForAction?.id,
+      engine: activeTab.value,
+    });
+    trackedDatabases.value = res.databases.map((d) => ({
+      name: d.database_name,
+      username: d.username,
+      host: d.host,
+      engine: (d.engine as DbTab) || activeTab.value,
+    }));
+  } catch {
+    // Keep current list on transient error.
+  }
+}
+
+watch(
+  [() => fleet.targetNodeForAction?.id, activeTab],
+  ([, tab]) => {
+    if (tab !== "redis") {
+      void loadDatabases();
+    }
+  },
+  { immediate: true },
+);
+const filteredDatabases = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return trackedDatabases.value.filter(
+    (d) =>
+      d.engine === activeTab.value &&
+      (!q || d.name.toLowerCase().includes(q) || d.username.toLowerCase().includes(q)),
+  );
+});
+
+async function submitCreateDatabase(): Promise<void> {
   const name = dbName.value.trim();
   if (!name) {
     errorMsg.value = "Database name is required.";
     return;
   }
-  void dispatchDb("create-db", "database.create", { database_name: name });
+  await dispatchDb("create-db", "database.create", { database_name: name });
+  if (dbUsername.value.trim() && dbPassword.value) {
+    await dispatchDb("create-user", "database.user_create", {
+      username: dbUsername.value.trim(),
+      password: dbPassword.value,
+      host: dbHost.value.trim() || "localhost",
+      database_name: name,
+    });
+  }
+  await loadDatabases();
+  dbName.value = "";
+  dbUsername.value = "";
+  dbPassword.value = "";
+  showAddDbModal.value = false;
 }
 
-function submitCreateUser(): void {
-  const username = dbUsername.value.trim();
-  if (!username || !dbPassword.value) {
-    errorMsg.value = "Username and password are required.";
-    return;
-  }
-  void dispatchDb("create-user", "database.user_create", {
-    username,
-    password: dbPassword.value,
-    host: dbHost.value.trim() || "localhost",
-    database_name: dbName.value.trim() || null,
-  });
+async function dropDatabaseByName(name: string): Promise<void> {
+  await dispatchDb(`drop-${name}`, "database.drop", { database_name: name });
+  await loadDatabases();
 }
 
 function submitDropDatabase(): void {
@@ -238,27 +291,26 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Databases</h1>
-        <p class="ru-page-subtitle">
-          Database engines and Redis keys on
-          <strong class="ru-mono">
-            {{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "no node" }}
-          </strong>
-          — all changes run as typed, audited jobs.
-        </p>
+    <RuPageHeader
+      title="Databases"
+      subtitle="Database engines and Redis keys — all changes run as typed, audited jobs."
+    >
+      <div class="ru-chips">
+        <span class="ru-chip">
+          <span class="ru-chip__dot ru-chip__dot--brand" aria-hidden="true" />
+          Node: <strong class="ru-mono">{{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "no node" }}</strong>
+        </span>
       </div>
-    </header>
+    </RuPageHeader>
 
-    <div class="ru-tabs" role="tablist" aria-label="Database engines">
+    <div class="ru-seg" role="tablist" aria-label="Database engines">
       <button
         v-for="tab in dbTabs"
         :key="tab.id"
         type="button"
         role="tab"
-        class="ru-tab"
-        :class="{ 'ru-tab--active': activeTab === tab.id }"
+        class="ru-seg__btn"
+        :class="{ 'ru-seg__btn--active': activeTab === tab.id }"
         :aria-selected="activeTab === tab.id"
         @click="activeTab = tab.id"
       >
@@ -269,12 +321,90 @@ onBeforeUnmount(() => {
     <div v-if="feedback" class="ru-feedback" role="status">{{ feedback }}</div>
     <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>
 
-    <!-- SQL engines: typed job operations -->
+    <!-- SQL engines: aaPanel-style database list + Add DB modal -->
     <template v-if="activeTab !== 'redis'">
-      <div class="ru-grid">
-        <form class="ru-surface ru-panel" @submit.prevent="submitCreateDatabase">
-          <div class="ru-panel__header">
-            <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Create database</h2>
+      <div class="ru-surface ru-panel">
+        <div class="ru-panel__header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div class="ru-row-actions">
+            <button
+              type="button"
+              class="ru-btn ru-btn--primary"
+              @click="showAddDbModal = true"
+            >
+              + Add DB
+            </button>
+            <a
+              v-if="activeTab === 'mysql' || activeTab === 'mariadb'"
+              :href="phpMyAdminUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="ru-btn ru-btn--secondary"
+            >
+              phpMyAdmin
+            </a>
+          </div>
+          <input
+            v-model="searchQuery"
+            type="search"
+            class="ru-input"
+            style="max-width:240px;"
+            placeholder="Database search"
+          />
+        </div>
+        <div class="ru-table-wrap">
+          <table class="ru-table">
+            <thead>
+              <tr>
+                <th>Database name</th>
+                <th>Username</th>
+                <th>Host</th>
+                <th>Engine</th>
+                <th style="text-align:right;">Operate</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="filteredDatabases.length === 0">
+                <td colspan="5" style="text-align:center;padding:28px;color:var(--color-text-muted);">
+                  No databases found. Click <strong>+ Add DB</strong> to create a database on the selected node.
+                </td>
+              </tr>
+              <tr v-for="db in filteredDatabases" :key="`${db.engine}-${db.name}`">
+                <td class="ru-mono">{{ db.name }}</td>
+                <td class="ru-mono">{{ db.username }}</td>
+                <td class="ru-mono">{{ db.host }}</td>
+                <td>{{ db.engine.toUpperCase() }}</td>
+                <td style="text-align:right;">
+                  <div class="ru-row-actions" style="justify-content:flex-end;">
+                    <a
+                      v-if="activeTab === 'mysql' || activeTab === 'mariadb'"
+                      :href="phpMyAdminUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="ru-btn ru-btn--ghost"
+                    >
+                      phpMyAdmin
+                    </a>
+                    <button
+                      type="button"
+                      class="ru-btn ru-btn--danger"
+                      :disabled="busyAction !== null"
+                      @click="dropDatabaseByName(db.name)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div v-if="showAddDbModal" class="ru-modal-backdrop" @click.self="showAddDbModal = false">
+        <form class="ru-surface ru-panel" style="width:100%;max-width:460px;" @submit.prevent="submitCreateDatabase">
+          <div class="ru-panel__header" style="display:flex;justify-content:space-between;align-items:center;">
+            <h2 class="ru-panel__title">Add Database ({{ activeTab.toUpperCase() }})</h2>
+            <button type="button" class="ru-btn ru-btn--ghost" @click="showAddDbModal = false">Close</button>
           </div>
           <div class="ru-panel__body">
             <div class="ru-field">
@@ -282,76 +412,23 @@ onBeforeUnmount(() => {
               <input id="db-name" v-model="dbName" type="text" class="ru-input ru-mono" placeholder="app_db" />
             </div>
             <div class="ru-field">
-              <label class="ru-field__label" for="db-user">Username (optional, grants access to this database)</label>
+              <label class="ru-field__label" for="db-user">Username (optional)</label>
               <input id="db-user" v-model="dbUsername" type="text" class="ru-input ru-mono" placeholder="app_user" />
             </div>
             <div class="ru-field">
-              <label class="ru-field__label" for="db-pass">Password (optional, creates the user)</label>
+              <label class="ru-field__label" for="db-pass">Password (optional)</label>
               <input id="db-pass" v-model="dbPassword" type="password" class="ru-input" placeholder="********" />
             </div>
             <div class="ru-field">
-              <label class="ru-field__label" for="db-host">User host</label>
+              <label class="ru-field__label" for="db-host">Host</label>
               <input id="db-host" v-model="dbHost" type="text" class="ru-input ru-mono" />
             </div>
             <div class="ru-row-actions">
-              <button
-                type="submit"
-                class="ru-btn ru-btn--primary"
-                :disabled="busyAction !== null"
-              >
-                Create database
-              </button>
-              <button
-                v-if="dbUsername.trim() && dbPassword"
-                type="button"
-                class="ru-btn ru-btn--secondary"
-                :disabled="busyAction !== null"
-                @click="submitCreateUser"
-              >
-                Create user
-              </button>
+              <button type="button" class="ru-btn ru-btn--secondary" @click="showAddDbModal = false">Cancel</button>
+              <button type="submit" class="ru-btn ru-btn--primary" :disabled="busyAction !== null">Confirm</button>
             </div>
           </div>
         </form>
-
-        <div class="ru-surface ru-panel">
-          <div class="ru-panel__header">
-            <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Engine service</h2>
-          </div>
-          <div class="ru-panel__body">
-            <div class="ru-field">
-              <label class="ru-field__label" for="engine-action">Service action</label>
-              <select id="engine-action" v-model="engineAction" class="ru-select">
-                <option value="status">Status</option>
-                <option value="start">Start</option>
-                <option value="stop">Stop</option>
-                <option value="reload">Reload</option>
-                <option value="restart">Restart</option>
-                <option value="enable">Enable at boot</option>
-                <option value="disable">Disable at boot</option>
-              </select>
-            </div>
-            <div class="ru-row-actions">
-              <button
-                type="button"
-                class="ru-btn ru-btn--dark"
-                :disabled="busyAction !== null"
-                @click="dispatchDb('service', 'database.manage_service', { action: engineAction })"
-              >
-                Run service action
-              </button>
-              <button
-                type="button"
-                class="ru-btn ru-btn--secondary"
-                :disabled="busyAction !== null"
-                @click="dispatchDb('install', 'database.install_engine', {})"
-              >
-                Install engine
-              </button>
-            </div>
-            <p class="ru-meta">Installs the {{ dbTabs.find((t) => t.id === activeTab)?.label }} server packages on the selected node if they are missing.</p>
-          </div>
-        </div>
       </div>
 
       <div class="ru-grid">

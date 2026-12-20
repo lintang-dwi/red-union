@@ -15,7 +15,7 @@
    - Closed `TypedOperation` enum; unknown operations or invalid parameters are rejected before execution.
    - Direct binary invocation (`Command::new(bin).args([...])`) with allowlisted `AllowedBinary` paths, explicit timeouts, and 256 KiB output caps.
    - Zero shell interpolation (`sh -c`) and zero `curl | bash`.
-   - Filesystem mutations validate paths against allowlisted roots (`validate_contained_path`) and preserve last-known-good configs on validation failure (`nginx -t`, `apache2ctl configtest`, `php-fpm -t`).
+   - Filesystem operations support full Ubuntu host access (`/` plus Ubuntu shortcut roots, configurable via `RED_UNION_FILE_ROOTS`) on both Master and Agent with canonicalization, `..`/NUL rejection, virtual kernel FS (`/proc`, `/sys`, `/dev`, `/run`) walk/read guards, and critical OS root deletion protection; service config edits preserve last-known-good configs on validation failure (`nginx -t`, `apache2ctl configtest`, `php-fpm -t`).
 
 ## 2. Key & Credential Rotation
 

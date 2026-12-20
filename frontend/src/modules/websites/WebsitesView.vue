@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { Code2, Globe, Lock, Server } from "lucide-vue-next";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 import type { WebsiteRecord } from "@/types/api";
@@ -24,13 +26,10 @@ const feedback = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const busy = ref(false);
 
-onMounted(async () => {
+async function loadInstalledPhp(nodeId?: string): Promise<void> {
   if (!fleet.authToken) return;
   try {
-    const data = await controlPlaneApi.getInstalledSoftware(
-      fleet.authToken,
-      fleet.targetNodeForAction?.id,
-    );
+    const data = await controlPlaneApi.getInstalledSoftware(fleet.authToken, nodeId);
     installedPhpVersions.value = data.installed_php_versions;
     if (data.installed_php_versions.length > 0) {
       phpVersion.value = data.installed_php_versions[data.installed_php_versions.length - 1];
@@ -38,13 +37,28 @@ onMounted(async () => {
   } catch {
     // Leave default PHP version selector when inspection is unavailable.
   }
-});
+}
+
+watch(
+  () => fleet.targetNodeForAction?.id,
+  (nodeId) => {
+    void loadInstalledPhp(nodeId);
+  },
+  { immediate: true },
+);
+
+const nodeScopedWebsites = computed(() =>
+  fleet.selectedNodeId === "all"
+    ? fleet.websites
+    : fleet.websites.filter((w) => w.node_id === fleet.selectedNodeId),
+);
+
+const phpCount = computed(() => nodeScopedWebsites.value.filter((w) => Boolean(w.php_version)).length);
+const staticCount = computed(() => nodeScopedWebsites.value.filter((w) => !w.php_version).length);
+const sslCount = computed(() => nodeScopedWebsites.value.filter((w) => w.ssl_enabled).length);
 
 const visibleWebsites = computed(() => {
-  let list =
-    fleet.selectedNodeId === "all"
-      ? fleet.websites
-      : fleet.websites.filter((w) => w.node_id === fleet.selectedNodeId);
+  let list = nodeScopedWebsites.value;
 
   if (activeFilter.value === "php") {
     list = list.filter((w) => Boolean(w.php_version));
@@ -63,6 +77,10 @@ const visibleWebsites = computed(() => {
   }
   return list;
 });
+
+function nodeLabel(nodeId: string): string {
+  return fleet.nodes.find((n) => n.id === nodeId)?.hostname ?? nodeId;
+}
 
 async function submitCreateWebsite(): Promise<void> {
   const target = fleet.targetNodeForAction;
@@ -115,21 +133,56 @@ function closeSiteModify(): void {
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Websites</h1>
-        <p class="ru-page-subtitle">
-          Sites provisioned on your nodes with isolated Linux users and PHP-FPM pools.
-        </p>
-      </div>
+    <RuPageHeader
+      title="Websites"
+      subtitle="Sites provisioned on your nodes with isolated Linux users and PHP-FPM pools."
+    >
       <button type="button" class="ru-btn ru-btn--primary" @click="showAddModal = true">
         + Add site
       </button>
-    </header>
+    </RuPageHeader>
+
+    <div class="ru-bento-4">
+      <div class="ru-tile ru-tile--hero">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Total Sites</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Globe :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ nodeScopedWebsites.length }}</div>
+        <div class="ru-tile__sub">Provisioned virtual hosts</div>
+      </div>
+
+      <div class="ru-tile ru-tile--accent">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">PHP Runtimes</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Code2 :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ phpCount }}</div>
+        <div class="ru-tile__sub">Isolated PHP-FPM pools</div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Static Sites</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Server :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ staticCount }}</div>
+        <div class="ru-tile__sub">Nginx / Apache static roots</div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">HTTPS / SSL</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Lock :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ sslCount }} <span class="ru-tile-of">of {{ nodeScopedWebsites.length }}</span></div>
+        <div class="ru-tile__sub">Active TLS certificates</div>
+      </div>
+    </div>
 
     <div class="ru-surface ru-panel">
       <div class="ru-panel__header">
-        <div class="ru-tabs ru-tabs--inline" role="tablist" aria-label="Website filters">
+        <div class="ru-seg" role="tablist" aria-label="Website filters">
           <button
             v-for="f in ([
               { id: 'all', label: 'All sites' },
@@ -139,8 +192,8 @@ function closeSiteModify(): void {
             :key="f.id"
             type="button"
             role="tab"
-            class="ru-tab"
-            :class="{ 'ru-tab--active': activeFilter === f.id }"
+            class="ru-seg__btn"
+            :class="{ 'ru-seg__btn--active': activeFilter === f.id }"
             :aria-selected="activeFilter === f.id"
             @click="activeFilter = f.id"
           >
@@ -171,25 +224,44 @@ function closeSiteModify(): void {
           <thead>
             <tr>
               <th>Domain</th>
-              <th>Status</th>
-              <th>PHP</th>
+              <th>Stack</th>
               <th>SSL</th>
               <th>Node</th>
-              <th>Document root</th>
+              <th>Status</th>
+              <th class="ru-table__num">Action</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="site in visibleWebsites" :key="site.id">
               <td>
-                <button
-                  type="button"
-                  class="ru-site-link"
-                  :title="`Manage ${site.domain}`"
-                  @click="openSiteModify(site)"
-                >
-                  {{ site.domain }}
-                </button>
+                <div class="ru-site-cell">
+                  <span class="ru-stack-mark" :class="{ 'ru-stack-mark--php': Boolean(site.php_version) }" aria-hidden="true">
+                    {{ site.php_version ? "PHP" : "ST" }}
+                  </span>
+                  <div class="ru-site-cell__meta">
+                    <button
+                      type="button"
+                      class="ru-site-link"
+                      :title="`Manage ${site.domain}`"
+                      @click="openSiteModify(site)"
+                    >
+                      {{ site.domain }}
+                    </button>
+                    <span class="ru-meta ru-mono">{{ site.document_root }}</span>
+                  </div>
+                </div>
               </td>
+              <td class="ru-mono">
+                {{ site.php_version ? `PHP ${site.php_version}` : "Static" }}
+                <div class="ru-meta">{{ site.webserver }}</div>
+              </td>
+              <td>
+                <span class="ru-badge" :class="site.ssl_enabled ? 'ru-badge--healthy' : ''">
+                  <span class="ru-badge__dot" aria-hidden="true" />
+                  {{ site.ssl_enabled ? "Active" : "Not set" }}
+                </span>
+              </td>
+              <td class="ru-mono ru-muted">{{ nodeLabel(site.node_id) }}</td>
               <td>
                 <span
                   class="ru-badge"
@@ -199,14 +271,15 @@ function closeSiteModify(): void {
                   {{ site.status }}
                 </span>
               </td>
-              <td class="ru-mono">{{ site.php_version ?? "Static" }}</td>
-              <td>
-                <span class="ru-badge" :class="site.ssl_enabled ? 'ru-badge--healthy' : ''">
-                  {{ site.ssl_enabled ? "Active" : "Not set" }}
-                </span>
+              <td class="ru-table__num">
+                <button
+                  type="button"
+                  class="ru-btn ru-btn--secondary ru-btn--sm"
+                  @click="openSiteModify(site)"
+                >
+                  Manage
+                </button>
               </td>
-              <td class="ru-mono ru-muted">{{ site.node_id }}</td>
-              <td class="ru-mono ru-muted">{{ site.document_root }}</td>
             </tr>
           </tbody>
         </table>
@@ -286,3 +359,46 @@ function closeSiteModify(): void {
     />
   </section>
 </template>
+
+<style scoped>
+.ru-tile-of {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.ru-site-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.ru-stack-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ru-stack-mark--php {
+  background: var(--color-brand-subtle);
+  border-color: var(--color-brand-border);
+  color: var(--color-brand-bright);
+}
+
+.ru-site-cell__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+</style>

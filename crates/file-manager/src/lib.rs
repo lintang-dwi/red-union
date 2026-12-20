@@ -31,6 +31,21 @@ pub const MAX_WALK_ENTRIES: usize = 20_000;
 pub const MAX_SEARCH_RESULTS: usize = 200;
 /// Panel-managed recycle bin directory name created inside each allowed root.
 pub const RECYCLE_DIR_NAME: &str = ".Recycle_bin";
+/// Default Ubuntu filesystem roots exposed by Red Union (full `/` plus quick-jump shortcuts).
+pub const DEFAULT_UBUNTU_FILE_ROOTS: &[&str] = &[
+    "/",
+    "/www",
+    "/www/wwwroot",
+    "/www/wwwlogs",
+    "/www/backup",
+    "/www/conf",
+    "/redunion",
+    "/etc",
+    "/home",
+    "/root",
+    "/var/log",
+    "/tmp",
+];
 
 /// Errors returned by file-manager operations.
 #[derive(Debug, Error)]
@@ -75,8 +90,28 @@ impl FileRoots {
         Self { roots }
     }
 
+    /// Returns full Ubuntu filesystem access (`/`) plus existing standard Ubuntu shortcut roots.
+    #[must_use]
+    pub fn default_ubuntu_roots() -> Self {
+        #[cfg(unix)]
+        {
+            let mut roots = vec![PathBuf::from("/")];
+            for raw in DEFAULT_UBUNTU_FILE_ROOTS.iter().skip(1) {
+                let path = PathBuf::from(raw);
+                if path.exists() {
+                    roots.push(path);
+                }
+            }
+            Self::new(roots)
+        }
+        #[cfg(not(unix))]
+        {
+            Self::new(vec![PathBuf::from("/www/wwwroot")])
+        }
+    }
+
     /// Loads allowed roots from `RED_UNION_FILE_ROOTS` (`;` or `,` separated).
-    /// Defaults to `/var/www/red-union` when unset.
+    /// Defaults to full Ubuntu filesystem access (`/` + standard Ubuntu shortcut roots) when unset.
     #[must_use]
     pub fn from_env() -> Self {
         let raw = std::env::var("RED_UNION_FILE_ROOTS").unwrap_or_default();
@@ -87,7 +122,7 @@ impl FileRoots {
             .map(PathBuf::from)
             .collect();
         if roots.is_empty() {
-            Self::new(vec![PathBuf::from("/var/www/red-union")])
+            Self::default_ubuntu_roots()
         } else {
             Self::new(roots)
         }
@@ -125,32 +160,38 @@ impl FileRoots {
         Ok(normalized)
     }
 
-    /// Returns the allowed root that contains `normalized`.
+    /// Returns the most specific allowed root that contains `normalized`.
     #[must_use]
     pub fn root_for(&self, normalized: &Path) -> Option<PathBuf> {
+        let mut best: Option<(usize, PathBuf)> = None;
         for root in &self.roots {
             let root_norm = canonicalize_nearest(root).unwrap_or_else(|_| root.clone());
             if normalized.starts_with(&root_norm) {
-                return Some(root_norm);
+                let depth = root_norm.components().count();
+                if best.as_ref().map(|(d, _)| depth > *d).unwrap_or(true) {
+                    best = Some((depth, root_norm));
+                }
             }
         }
-        None
+        best.map(|(_, path)| path)
     }
 
-    /// Returns display paths for all configured roots.
+    /// Returns deduplicated display paths for all configured roots in order.
     #[must_use]
     pub fn display_roots(&self) -> Vec<String> {
-        self.roots
-            .iter()
-            .map(|r| {
-                let norm = if r.exists() {
-                    r.canonicalize().unwrap_or_else(|_| r.clone())
-                } else {
-                    r.clone()
-                };
-                display_path(&norm)
-            })
-            .collect()
+        let mut out = Vec::with_capacity(self.roots.len());
+        for r in &self.roots {
+            let norm = if r.exists() {
+                r.canonicalize().unwrap_or_else(|_| r.clone())
+            } else {
+                r.clone()
+            };
+            let display = display_path(&norm);
+            if !out.contains(&display) {
+                out.push(display);
+            }
+        }
+        out
     }
 
     fn is_root_itself(&self, normalized: &Path) -> bool {
@@ -158,6 +199,125 @@ impl FileRoots {
             let root_norm = canonicalize_nearest(root).unwrap_or_else(|_| root.clone());
             root_norm == normalized
         })
+    }
+}
+
+fn is_pseudo_kernel_fs(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        path.starts_with("/proc") || path.starts_with("/sys") || path.starts_with("/dev")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn is_walk_excluded_fs(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        is_pseudo_kernel_fs(path) || path.starts_with("/run")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn is_protected_system_root(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        matches!(
+            path.to_str(),
+            Some(
+                "/" | "/bin"
+                    | "/sbin"
+                    | "/lib"
+                    | "/lib32"
+                    | "/lib64"
+                    | "/libx32"
+                    | "/usr"
+                    | "/usr/bin"
+                    | "/usr/sbin"
+                    | "/usr/lib"
+                    | "/usr/lib64"
+                    | "/boot"
+                    | "/proc"
+                    | "/sys"
+                    | "/dev"
+                    | "/run"
+                    | "/etc"
+                    | "/var"
+                    | "/var/www"
+                    | "/var/log"
+                    | "/opt"
+                    | "/home"
+                    | "/root"
+                    | "/tmp"
+                    | "/srv"
+                    | "/mnt"
+            )
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn ensure_not_system_root(path: &Path) -> Result<(), FileError> {
+    if is_pseudo_kernel_fs(path) {
+        return Err(FileError::Unsupported(
+            "modifying pseudo-files in /proc, /sys, or /dev is not supported".into(),
+        ));
+    }
+    if is_protected_system_root(path) {
+        return Err(FileError::InvalidInput(format!(
+            "cannot modify or delete critical Ubuntu system root directory '{}'",
+            display_path(path)
+        )));
+    }
+    Ok(())
+}
+
+fn recycle_dir_for_root(roots: &FileRoots, root: &Path) -> PathBuf {
+    #[cfg(unix)]
+    {
+        if matches!(root.to_str(), Some("/" | "/etc" | "/var/log")) {
+            let system_recycle_parent = Path::new("/redunion");
+            if roots.confine(system_recycle_parent).is_ok() {
+                return system_recycle_parent.join("recycle_bin");
+            }
+        }
+    }
+    let _ = roots;
+    root.join(RECYCLE_DIR_NAME)
+}
+
+fn recycle_dirs_for_roots(roots: &FileRoots) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for root in &roots.roots {
+        let root_norm = canonicalize_nearest(root).unwrap_or_else(|_| root.clone());
+        let recycle = recycle_dir_for_root(roots, &root_norm);
+        if !dirs.contains(&recycle) {
+            dirs.push(recycle);
+        }
+    }
+    dirs
+}
+
+fn move_entry_across_fs(roots: &FileRoots, from: &Path, to: &Path) -> Result<(), FileError> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let mut budget = WalkBudget::new();
+            copy_recursive(roots, from, to, 0, &mut budget)?;
+            remove_any(from)?;
+            Ok(())
+        }
     }
 }
 
@@ -473,7 +633,9 @@ pub fn list_directory(
     for item in fs::read_dir(&dir)? {
         let item = item?;
         let entry_path = item.path();
-        let item_meta = fs::symlink_metadata(&entry_path)?;
+        let Ok(item_meta) = fs::symlink_metadata(&entry_path) else {
+            continue;
+        };
         entries.push(entry_for(&entry_path, &item_meta, &owners));
     }
     entries.sort_by(|a, b| {
@@ -491,11 +653,10 @@ pub fn list_directory(
     let per_page = per_page.clamp(1, 500);
     let start = (page - 1).saturating_mul(per_page);
     let paged: Vec<FileEntry> = entries.into_iter().skip(start).take(per_page).collect();
-    let parent = if roots.is_root_itself(&dir) {
-        None
-    } else {
-        dir.parent().map(display_path)
-    };
+    let parent = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty() && *p != dir && roots.confine(p).is_ok())
+        .map(display_path);
 
     Ok(DirListing {
         path: display_path(&dir),
@@ -564,13 +725,13 @@ pub fn calculate_directory_size(roots: &FileRoots, path: &Path) -> Result<DirSiz
             let Ok(m) = fs::symlink_metadata(&p) else {
                 continue;
             };
-            if m.file_type().is_symlink() {
+            if m.file_type().is_symlink() || is_walk_excluded_fs(&p) {
                 continue;
             }
             if m.file_type().is_dir() {
                 dirs += 1;
                 stack.push(p);
-            } else {
+            } else if m.file_type().is_file() {
                 files += 1;
                 size = size.saturating_add(m.len());
             }
@@ -592,6 +753,11 @@ pub fn calculate_directory_size(roots: &FileRoots, path: &Path) -> Result<DirSiz
 /// Reads a bounded text preview; binary files return `is_binary = true` with no content.
 pub fn read_file(roots: &FileRoots, path: &Path, max_bytes: u64) -> Result<FilePreview, FileError> {
     let target = roots.confine(path)?;
+    if is_pseudo_kernel_fs(&target) {
+        return Err(FileError::Unsupported(
+            "reading pseudo-files in /proc, /sys, or /dev is not supported".into(),
+        ));
+    }
     let meta =
         fs::symlink_metadata(&target).map_err(|_| FileError::NotFound(display_path(&target)))?;
     if meta.file_type().is_dir() {
@@ -602,6 +768,11 @@ pub fn read_file(roots: &FileRoots, path: &Path, max_bytes: u64) -> Result<FileP
     if meta.file_type().is_symlink() {
         return Err(FileError::Unsupported(
             "reading through symbolic links is not allowed".into(),
+        ));
+    }
+    if !meta.file_type().is_file() {
+        return Err(FileError::Unsupported(
+            "only regular files can be read".into(),
         ));
     }
     let cap = max_bytes.clamp(1, MAX_TEXT_PREVIEW_BYTES);
@@ -630,6 +801,11 @@ pub fn read_file(roots: &FileRoots, path: &Path, max_bytes: u64) -> Result<FileP
 /// Reads raw bytes for download, enforcing `max_bytes`.
 pub fn read_bytes(roots: &FileRoots, path: &Path, max_bytes: u64) -> Result<Vec<u8>, FileError> {
     let target = roots.confine(path)?;
+    if is_pseudo_kernel_fs(&target) {
+        return Err(FileError::Unsupported(
+            "downloading pseudo-files in /proc, /sys, or /dev is not supported".into(),
+        ));
+    }
     let meta =
         fs::symlink_metadata(&target).map_err(|_| FileError::NotFound(display_path(&target)))?;
     if meta.file_type().is_dir() {
@@ -640,6 +816,11 @@ pub fn read_bytes(roots: &FileRoots, path: &Path, max_bytes: u64) -> Result<Vec<
     if meta.file_type().is_symlink() {
         return Err(FileError::Unsupported(
             "reading through symbolic links is not allowed".into(),
+        ));
+    }
+    if !meta.file_type().is_file() {
+        return Err(FileError::Unsupported(
+            "only regular files can be downloaded".into(),
         ));
     }
     if meta.len() > max_bytes {
@@ -667,6 +848,7 @@ pub fn write_bytes(
         )));
     }
     let target = roots.confine(path)?;
+    ensure_not_system_root(&target)?;
     if roots.is_root_itself(&target) {
         return Err(FileError::InvalidInput(
             "cannot write to an allowed root".into(),
@@ -715,6 +897,7 @@ pub fn write_bytes(
 /// Creates a new directory (parent must exist). Fails if the path already exists.
 pub fn create_directory(roots: &FileRoots, path: &Path) -> Result<String, FileError> {
     let target = roots.confine(path)?;
+    ensure_not_system_root(&target)?;
     if roots.is_root_itself(&target) {
         return Err(FileError::Conflict("directory already exists".into()));
     }
@@ -732,6 +915,8 @@ pub fn create_directory(roots: &FileRoots, path: &Path) -> Result<String, FileEr
 pub fn rename_path(roots: &FileRoots, from: &Path, to: &Path) -> Result<String, FileError> {
     let src = roots.confine(from)?;
     let dst = roots.confine(to)?;
+    ensure_not_system_root(&src)?;
+    ensure_not_system_root(&dst)?;
     if roots.is_root_itself(&src) {
         return Err(FileError::InvalidInput(
             "cannot rename an allowed root".into(),
@@ -779,6 +964,11 @@ fn copy_recursive(
             "copying symbolic links is not allowed".into(),
         ));
     }
+    if is_walk_excluded_fs(src) {
+        return Err(FileError::Unsupported(
+            "copying virtual kernel or runtime filesystems is not allowed".into(),
+        ));
+    }
     if !budget.take() {
         return Err(FileError::LimitExceeded(format!(
             "copy exceeds {MAX_WALK_ENTRIES} entries"
@@ -804,6 +994,8 @@ fn copy_recursive(
 pub fn copy_path(roots: &FileRoots, from: &Path, to: &Path) -> Result<String, FileError> {
     let src = roots.confine(from)?;
     let dst = roots.confine(to)?;
+    ensure_not_system_root(&src)?;
+    ensure_not_system_root(&dst)?;
     if roots.is_root_itself(&src) {
         return Err(FileError::InvalidInput(
             "cannot copy an allowed root".into(),
@@ -871,6 +1063,7 @@ pub fn delete_path(
     recycle: bool,
 ) -> Result<DeleteOutcome, FileError> {
     let target = roots.confine(path)?;
+    ensure_not_system_root(&target)?;
     if roots.is_root_itself(&target) {
         return Err(FileError::InvalidInput(
             "cannot delete an allowed root".into(),
@@ -900,7 +1093,7 @@ pub fn delete_path(
     }
 
     let root = roots.root_for(&target).ok_or(FileError::DisallowedPath)?;
-    let recycle_dir = root.join(RECYCLE_DIR_NAME);
+    let recycle_dir = recycle_dir_for_root(roots, &root);
     fs::create_dir_all(&recycle_dir)?;
     let recycle_norm = roots.confine(&recycle_dir)?;
     let name = target
@@ -915,7 +1108,7 @@ pub fn delete_path(
     } else {
         meta.len()
     };
-    fs::rename(&target, &stored)?;
+    move_entry_across_fs(roots, &target, &stored)?;
     let item = RecycleItem {
         id: id.clone(),
         name,
@@ -952,8 +1145,7 @@ fn valid_recycle_name(name: &str) -> bool {
 /// Lists recycle-bin items across all allowed roots.
 pub fn list_recycle_bin(roots: &FileRoots) -> Result<Vec<RecycleItem>, FileError> {
     let mut items = Vec::new();
-    for root in &roots.roots {
-        let recycle = root.join(RECYCLE_DIR_NAME);
+    for recycle in recycle_dirs_for_roots(roots) {
         let Ok(read) = fs::read_dir(&recycle) else {
             continue;
         };
@@ -994,8 +1186,7 @@ fn locate_recycle_meta(
     if !valid_recycle_id(id) {
         return Err(FileError::InvalidInput("invalid recycle item id".into()));
     }
-    for root in &roots.roots {
-        let recycle = root.join(RECYCLE_DIR_NAME);
+    for recycle in recycle_dirs_for_roots(roots) {
         let meta_path = recycle.join(format!("{id}.meta.json"));
         if meta_path.exists() {
             let raw = fs::read(&meta_path)?;
@@ -1033,7 +1224,7 @@ pub fn restore_recycle_item(roots: &FileRoots, id: &str) -> Result<String, FileE
         let safe_parent = roots.confine(parent)?;
         fs::create_dir_all(&safe_parent)?;
     }
-    fs::rename(&stored, &target)?;
+    move_entry_across_fs(roots, &stored, &target)?;
     let _ = fs::remove_file(&meta_path);
     Ok(format!(
         "Restored {} -> {}",
@@ -1055,16 +1246,14 @@ pub fn purge_recycle_item(roots: &FileRoots, id: &str) -> Result<String, FileErr
 /// Permanently empties one root's recycle bin (or all roots when `root` is `None`).
 pub fn empty_recycle_bin(roots: &FileRoots, root: Option<&Path>) -> Result<String, FileError> {
     let selected: Vec<PathBuf> = match root {
-        Some(r) => vec![canonicalize_nearest(r)?],
-        None => roots
-            .roots
-            .iter()
-            .map(|r| canonicalize_nearest(r).unwrap_or_else(|_| r.clone()))
-            .collect(),
+        Some(r) => {
+            let root_norm = canonicalize_nearest(r)?;
+            vec![recycle_dir_for_root(roots, &root_norm)]
+        }
+        None => recycle_dirs_for_roots(roots),
     };
     let mut removed = 0usize;
-    for root_dir in selected {
-        let recycle = root_dir.join(RECYCLE_DIR_NAME);
+    for recycle in selected {
         let Ok(read) = fs::read_dir(&recycle) else {
             continue;
         };
@@ -1091,6 +1280,7 @@ pub fn chmod_path(
         ));
     }
     let target = roots.confine(path)?;
+    ensure_not_system_root(&target)?;
     if roots.is_root_itself(&target) {
         return Err(FileError::InvalidInput(
             "cannot chmod an allowed root".into(),
@@ -1135,6 +1325,9 @@ fn apply_mode(
     {
         use std::os::unix::fs::PermissionsExt;
         let meta = fs::symlink_metadata(path)?;
+        if is_walk_excluded_fs(path) {
+            return Ok(());
+        }
         if !meta.file_type().is_symlink() {
             fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
         }
@@ -1155,6 +1348,7 @@ pub fn protect_path(
     protected: bool,
 ) -> Result<ProtectOutcome, FileError> {
     let target = roots.confine(path)?;
+    ensure_not_system_root(&target)?;
     if roots.is_root_itself(&target) {
         return Err(FileError::InvalidInput(
             "cannot modify an allowed root".into(),
@@ -1231,7 +1425,7 @@ pub fn search_file_contents(
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
+            if meta.file_type().is_symlink() || is_walk_excluded_fs(&path) {
                 continue;
             }
             if meta.file_type().is_dir() {
@@ -1243,7 +1437,7 @@ pub fn search_file_contents(
                 }
                 continue;
             }
-            if meta.len() > 1024 * 1024 {
+            if !meta.file_type().is_file() || meta.len() > 1024 * 1024 {
                 continue;
             }
             scanned_files += 1;
@@ -1352,7 +1546,11 @@ pub fn search_file_names(
                     break;
                 }
             }
-            if include_subdirs && meta.file_type().is_dir() && name != RECYCLE_DIR_NAME {
+            if include_subdirs
+                && meta.file_type().is_dir()
+                && name != RECYCLE_DIR_NAME
+                && !is_walk_excluded_fs(&path)
+            {
                 stack.push(path);
             }
         }
@@ -1570,5 +1768,50 @@ mod tests {
         assert!(wildcard_match("*.php", "index.php"));
         assert!(wildcard_match("index.???", "index.php"));
         assert!(!wildcard_match("*.php", "index.html"));
+    }
+
+    #[test]
+    fn nested_roots_pick_most_specific_root_and_allow_parent_navigation() {
+        let base = std::env::temp_dir().join(format!("ru-fm-nested-{}", Uuid::new_v4()));
+        let sub = base.join("sub");
+        fs::create_dir_all(&sub).expect("mkdir");
+        let roots = FileRoots::new(vec![base.clone(), sub.clone()]);
+
+        let sub_canon = sub.canonicalize().expect("canon sub");
+        let base_canon = base.canonicalize().expect("canon base");
+        assert_eq!(roots.root_for(&sub_canon.join("a.txt")), Some(sub_canon));
+
+        let listing = list_directory(&roots, &sub, 1, 100).expect("list sub");
+        assert_eq!(listing.parent, Some(display_path(&base_canon)));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_ubuntu_roots_include_system_root_and_protect_critical_os_dirs() {
+        let roots = FileRoots::default_ubuntu_roots();
+        let display = roots.display_roots();
+        assert_eq!(display.first().map(String::as_str), Some("/"));
+        assert!(roots.confine(Path::new("/etc")).is_ok());
+        assert!(roots.confine(Path::new("/var")).is_ok());
+        assert!(matches!(
+            roots.confine(Path::new("/etc/../shadow")),
+            Err(FileError::DisallowedPath)
+        ));
+        assert!(matches!(
+            delete_path(&roots, Path::new("/"), false),
+            Err(FileError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            delete_path(&roots, Path::new("/etc"), false),
+            Err(FileError::InvalidInput(_))
+        ));
+        if Path::new("/dev/null").exists() {
+            assert!(matches!(
+                read_file(&roots, Path::new("/dev/null"), MAX_TEXT_PREVIEW_BYTES),
+                Err(FileError::Unsupported(_))
+            ));
+        }
     }
 }

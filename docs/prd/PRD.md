@@ -114,8 +114,8 @@ Unlike heavyweight panels that require containers, external brokers, or propriet
 
 - **SR-01 (No Arbitrary Shell)**: Never accept raw shell commands or scripts from API/UI; never interpolate user input into shell strings; never run `curl | bash`.
 - **SR-02 (Signed Protocol — RUAP)**: Use outbound authenticated HTTPS/TLS with mutual identity verification; sign sensitive control messages with **Ed25519** using canonical serialization and protocol versioning; reject expired or replayed messages.
-- **SR-03 (Least Privilege)**: Keep Control Plane unprivileged where possible; funnel all privileged mutations (both Master-local and Agent) through the narrowly scoped `crates/operation-executor`.
-- **SR-04 (Filesystem Safety)**: Canonicalize paths, enforce allowlisted root directories, validate ownership/permissions, and reject traversal/symlink escapes.
+- **SR-03 (Scoped Host Privileges)**: Funnel all privileged host mutations (both Master-local and Agent) through the narrowly scoped `crates/operation-executor` and `crates/file-manager`, never arbitrary shell.
+- **SR-04 (Filesystem Safety)**: Canonicalize paths, support full Ubuntu `/` access (overridable via `RED_UNION_FILE_ROOTS`) with virtual kernel FS (`/proc`, `/sys`, `/dev`, `/run`) exclusions, critical OS root protection, ownership/permission validation, and `..`/traversal rejection.
 - **SR-05 (Secret Isolation)**: Store encryption keys outside the SQLite database; redact secrets from logs, job outputs, and API error responses.
 - **SR-06 (Supply-Chain Safety)**: Require HTTPS for all remote sources; use scoped `signed-by` APT keyrings (never deprecated global `apt-key`); verify signatures/checksums and record verification metadata in audit logs.
 - **SR-07 (Security Verification)**: Security review, threat model (`docs/security/`), and automated negative tests (RBAC denials, malformed payloads, replay attempts, duplicate jobs, invalid manifests) are mandatory before production release.

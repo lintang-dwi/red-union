@@ -25,5 +25,5 @@ Both execution paths must invoke the **exact same** typed operation definitions 
 
 1. **Zero arbitrary shell**: Neither `local_node` nor `apps/agent` may execute `sh -c "..."` or interpolate user input into commands.
 2. **Closed registry**: Only named, typed operations registered in `crates/operation-registry` may execute.
-3. **Filesystem containment**: Paths are canonicalized and checked against allowlisted roots before any mutation.
+3. **Filesystem safety & OS guardrails**: Paths are canonicalized with `..`/NUL rejection, checked against configured roots (defaulting to full Ubuntu `/` access on Master and Agent), guarded against virtual kernel mounts (`/proc`, `/sys`, `/dev`, `/run`), and protected from destructive mutations on critical OS root directories.
 4. **Availability isolation**: Agent nodes keep serving local websites and databases even if the Control Plane or network is unreachable.

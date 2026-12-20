@@ -57,7 +57,7 @@ impl SiteIsolationSpec {
         }
 
         let linux_user = format!("ru_{site_slug}");
-        let site_root = format!("/var/www/red-union/{site_slug}");
+        let site_root = format!("/www/wwwroot/{site_slug}");
         let document_root = format!("{site_root}/public_html");
         let logs_dir = format!("{site_root}/logs");
         let fpm_socket = php_version.map(|ver| format!("/run/php/php{ver}-fpm-{site_slug}.sock"));
@@ -87,7 +87,7 @@ pub struct ProvisioningRoots {
 impl Default for ProvisioningRoots {
     fn default() -> Self {
         Self {
-            www_root: PathBuf::from("/var/www/red-union"),
+            www_root: PathBuf::from("/www/wwwroot"),
             nginx_sites_dir: PathBuf::from("/etc/nginx/sites-enabled"),
             apache_sites_dir: PathBuf::from("/etc/apache2/sites-enabled"),
             php_etc_root: PathBuf::from("/etc/php"),
@@ -460,7 +460,7 @@ pub async fn health_check_website(
     run_checked(runner, &spec).await
 }
 
-/// Creates a compressed tar.gz backup of `/var/www/red-union/<site_slug>` inside `backups_root`.
+/// Creates a compressed tar.gz backup of `/www/wwwroot/<site_slug>` inside `backups_root`.
 pub async fn create_site_backup(
     runner: &dyn CommandRunner,
     www_root: &Path,
@@ -531,14 +531,14 @@ pub fn upsert_cron_job(
     validate_cron_schedule(schedule)?;
 
     let command = match command_kind {
-        "wp_cron" => format!(
-            "/usr/bin/php /var/www/red-union/{site_slug}/public_html/wp-cron.php >/dev/null 2>&1"
-        ),
+        "wp_cron" => {
+            format!("/usr/bin/php /www/wwwroot/{site_slug}/public_html/wp-cron.php >/dev/null 2>&1")
+        }
         "artisan_schedule" => format!(
-            "/usr/bin/php /var/www/red-union/{site_slug}/public_html/artisan schedule:run >/dev/null 2>&1"
+            "/usr/bin/php /www/wwwroot/{site_slug}/public_html/artisan schedule:run >/dev/null 2>&1"
         ),
         "backup_site" => format!(
-            "/usr/bin/tar -czf /var/backups/red-union/{site_slug}-auto.tar.gz -C /var/www/red-union {site_slug}"
+            "/usr/bin/tar -czf /www/backup/{site_slug}-auto.tar.gz -C /www/wwwroot {site_slug}"
         ),
         other => {
             return Err(ProvisioningError::Validation(
@@ -564,7 +564,7 @@ pub fn remove_cron_job(cron_dir: &Path, job_slug: &str) -> Result<String, Provis
     Ok(format!("Removed cron job 'red-union-{job_slug}'"))
 }
 
-/// Deploys an HTTPS Git repository into `/var/www/red-union/<site_slug>/public_html`
+/// Deploys an HTTPS Git repository into `/www/wwwroot/<site_slug>/public_html`
 /// and optionally runs `composer install --no-dev`.
 pub async fn deploy_git_repository(
     runner: &dyn CommandRunner,
@@ -724,7 +724,7 @@ async fn find_nginx_vhost_for_slug(
     nginx_sites_dir: &Path,
     site_slug: &str,
 ) -> Result<(PathBuf, String), ProvisioningError> {
-    let root_marker = format!("root /var/www/red-union/{site_slug}/public_html;");
+    let root_marker = format!("root /www/wwwroot/{site_slug}/public_html;");
     let entries =
         std::fs::read_dir(nginx_sites_dir).map_err(|e| ProvisioningError::CommandFailed {
             exit_code: -1,
@@ -944,14 +944,14 @@ pub async fn remove_website_alias(
     ))
 }
 
-/// Suspends a website by moving its Nginx vhost out of `sites-enabled` into `/opt/red-union/vhost/nginx/`, validating, and reloading Nginx.
+/// Suspends a website by moving its Nginx vhost out of `sites-enabled` into `/redunion/vhost/nginx/`, validating, and reloading Nginx.
 pub async fn suspend_website_vhost(
     runner: &dyn CommandRunner,
     nginx_sites_dir: &Path,
     site_slug: &str,
 ) -> Result<String, ProvisioningError> {
     if let Ok((vhost_path, _)) = find_nginx_vhost_for_slug(nginx_sites_dir, site_slug).await {
-        let suspended_dir = Path::new("/opt/red-union/vhost/nginx");
+        let suspended_dir = Path::new("/redunion/vhost/nginx");
         let _ = std::fs::create_dir_all(suspended_dir);
         let file_name = vhost_path
             .file_name()
@@ -973,14 +973,14 @@ pub async fn suspend_website_vhost(
     Ok(format!("website '{site_slug}' already suspended"))
 }
 
-/// Unsuspends a website by restoring its Nginx vhost from `/opt/red-union/vhost/nginx/` to `sites-enabled`, validating, and reloading Nginx.
+/// Unsuspends a website by restoring its Nginx vhost from `/redunion/vhost/nginx/` to `sites-enabled`, validating, and reloading Nginx.
 pub async fn unsuspend_website_vhost(
     runner: &dyn CommandRunner,
     nginx_sites_dir: &Path,
     site_slug: &str,
 ) -> Result<String, ProvisioningError> {
-    let root_marker = format!("root /var/www/red-union/{site_slug}/public_html;");
-    let suspended_dir = Path::new("/opt/red-union/vhost/nginx");
+    let root_marker = format!("root /www/wwwroot/{site_slug}/public_html;");
+    let suspended_dir = Path::new("/redunion/vhost/nginx");
     if let Ok(entries) = std::fs::read_dir(suspended_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1201,12 +1201,12 @@ mod tests {
 
         std::fs::write(
             dir.join("a.conf"),
-            "server {\n    server_name alpha.example.test alpha-alias.example.test;\n    root /var/www/red-union/alpha_site/public_html;\n}\n",
+            "server {\n    server_name alpha.example.test alpha-alias.example.test;\n    root /www/wwwroot/alpha_site/public_html;\n}\n",
         )
         .expect("write a.conf");
         std::fs::write(
             dir.join("b.conf"),
-            "server {\n    server_name beta.example.test;\n    root /var/www/red-union/beta_site/public_html;\n}\n",
+            "server {\n    server_name beta.example.test;\n    root /www/wwwroot/beta_site/public_html;\n}\n",
         )
         .expect("write b.conf");
 
@@ -1246,7 +1246,7 @@ mod tests {
         // 5. Removing alias from a.conf frees the domain
         std::fs::write(
             dir.join("a.conf"),
-            "server {\n    server_name alpha.example.test;\n    root /var/www/red-union/alpha_site/public_html;\n}\n",
+            "server {\n    server_name alpha.example.test;\n    root /www/wwwroot/alpha_site/public_html;\n}\n",
         )
         .expect("update a.conf");
         assert!(check_domain_ownership_conflict(

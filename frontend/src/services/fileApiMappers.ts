@@ -130,6 +130,17 @@ function cleanRootPath(path: string): string {
 
 function rootLabel(path: string): string {
   const clean = cleanRootPath(path);
+  if (clean === "/") return "Ubuntu root";
+  if (clean === "/www") return "WWW root";
+  if (clean === "/www/server") return "Server root";
+  if (clean === "/var/www/red-union") return "Red Union web";
+  if (clean === "/var/www") return "Web root";
+  if (clean === "/etc") return "System config";
+  if (clean === "/opt/red-union") return "Panel runtime";
+  if (clean === "/home") return "Home";
+  if (clean === "/root") return "Root home";
+  if (clean === "/var/log") return "System logs";
+  if (clean === "/tmp") return "Temp";
   const base = clean.split("/").filter(Boolean).pop();
   if (!base) return clean;
   if (base === "www" || base === "wwwroot") return "Web root";

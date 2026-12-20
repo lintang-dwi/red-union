@@ -266,7 +266,7 @@ pub async fn pull_agent_jobs(
 
         if matches!(
             operation.as_str(),
-            "database.user_create" | "database.user_set_password"
+            "database.user_create" | "database.user_set_password" | "file.upload"
         ) {
             let claimed = state
                 .ephemeral_job_params
@@ -345,6 +345,25 @@ pub async fn report_agent_job(
         .result_data
         .as_ref()
         .and_then(|v| serde_json::to_string(v).ok());
+
+    let current_state: Option<String> =
+        sqlx::query_scalar("SELECT state FROM jobs WHERE id = ?1 LIMIT 1")
+            .bind(job_id.to_string())
+            .fetch_optional(&state.db)
+            .await?;
+    if current_state.as_deref() == Some("dispatched")
+        && matches!(report.state, JobState::Succeeded | JobState::WaitingRetry)
+    {
+        transition_job_state(
+            &state.db,
+            &state.job_bus,
+            job_id,
+            JobState::Running,
+            None,
+            None,
+        )
+        .await?;
+    }
 
     transition_job_state(
         &state.db,

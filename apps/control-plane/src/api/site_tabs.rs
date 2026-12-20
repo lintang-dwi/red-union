@@ -2855,7 +2855,7 @@ fn www_root() -> PathBuf {
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/var/www/red-union"))
+        .unwrap_or_else(|| PathBuf::from("/www/wwwroot"))
 }
 
 fn read_tail_lines(

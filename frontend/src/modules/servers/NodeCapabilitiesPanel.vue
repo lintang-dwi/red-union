@@ -76,46 +76,65 @@ watch(() => props.nodeId, loadCapabilities, { immediate: true });
 </script>
 
 <template>
-  <div class="ru-surface" style="margin-top: 16px; padding: 16px;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-      <strong>Service Capabilities — {{ hostname }}</strong>
-      <span v-if="loading" class="ru-muted">Loading...</span>
+  <section class="ru-surface ru-panel">
+    <div class="ru-panel__header">
+      <h2 class="ru-panel__title">
+        <span class="ru-slash" aria-hidden="true">/</span>
+        Service Capabilities — <span class="ru-mono">{{ hostname }}</span>
+      </h2>
+      <span v-if="loading" class="ru-meta">Loading...</span>
     </div>
 
-    <div v-if="error" class="ru-alert" role="alert">{{ error }}</div>
-    <div v-if="feedback" class="ru-feedback" role="status">{{ feedback }}</div>
+    <div class="ru-panel__body">
+      <div v-if="error" class="ru-alert" role="alert">{{ error }}</div>
+      <div v-if="feedback" class="ru-feedback" role="status">{{ feedback }}</div>
 
-    <form @submit.prevent="saveCapabilities" style="display: grid; gap: 12px;">
-      <div>
-        <div class="ru-eyebrow">Service Roles</div>
-        <div style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px;">
-          <label v-for="r in allRoles" :key="r" style="display: flex; align-items: center; gap: 6px;">
-            <input type="checkbox" :value="r" v-model="roles" />
-            <span class="ru-mono">{{ r }}</span>
+      <form class="ru-cap-form" @submit.prevent="saveCapabilities">
+        <div class="ru-field">
+          <div class="ru-eyebrow">Service Roles</div>
+          <div class="ru-row-actions">
+            <label v-for="r in allRoles" :key="r" class="ru-checkbox-row">
+              <input v-model="roles" type="checkbox" :value="r" />
+              <span class="ru-mono">{{ r }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="ru-cap-inputs">
+          <label class="ru-field">
+            <span class="ru-field__label">PHP Runtimes (comma-separated)</span>
+            <input v-model="phpVersions" type="text" class="ru-input ru-mono" placeholder="8.2, 8.3" />
+          </label>
+          <label class="ru-field">
+            <span class="ru-field__label">Web Servers</span>
+            <input v-model="webServers" type="text" class="ru-input ru-mono" placeholder="nginx, apache2" />
+          </label>
+          <label class="ru-field">
+            <span class="ru-field__label">Databases</span>
+            <input v-model="databases" type="text" class="ru-input ru-mono" placeholder="mariadb, postgresql" />
           </label>
         </div>
-      </div>
 
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
-        <label>
-          <span class="ru-eyebrow">PHP Runtimes (comma-separated)</span>
-          <input v-model="phpVersions" type="text" class="ru-input" placeholder="8.2, 8.3" />
-        </label>
-        <label>
-          <span class="ru-eyebrow">Web Servers</span>
-          <input v-model="webServers" type="text" class="ru-input" placeholder="nginx, apache2" />
-        </label>
-        <label>
-          <span class="ru-eyebrow">Databases</span>
-          <input v-model="databases" type="text" class="ru-input" placeholder="mariadb, postgresql" />
-        </label>
-      </div>
-
-      <div>
-        <button type="submit" class="ru-btn ru-btn--primary" :disabled="saving || !fleet.authToken">
-          {{ saving ? "Saving..." : "Save Node Capabilities" }}
-        </button>
-      </div>
-    </form>
-  </div>
+        <div>
+          <button type="submit" class="ru-btn ru-btn--primary" :disabled="saving || !fleet.authToken">
+            {{ saving ? "Saving..." : "Save Node Capabilities" }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </section>
 </template>
+
+<style scoped>
+.ru-cap-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ru-cap-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-3);
+}
+</style>

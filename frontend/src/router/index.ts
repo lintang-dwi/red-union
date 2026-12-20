@@ -7,6 +7,7 @@ import DatabasesView from "@/modules/databases/DatabasesView.vue";
 import WebsitesView from "@/modules/websites/WebsitesView.vue";
 import FilesView from "@/modules/files/FilesView.vue";
 import MonitoringView from "@/modules/monitoring/MonitoringView.vue";
+import SecurityView from "@/modules/security/SecurityView.vue";
 import JobsView from "@/modules/jobs/JobsView.vue";
 import HostingOpsView from "@/modules/jobs/HostingOpsView.vue";
 import SettingsView from "@/modules/settings/SettingsView.vue";
@@ -25,6 +26,7 @@ export const router = createRouter({
     { path: "/websites", name: "websites", component: WebsitesView },
     { path: "/files", name: "files", component: FilesView },
     { path: "/monitoring", name: "monitoring", component: MonitoringView },
+    { path: "/security", name: "security", component: SecurityView },
     { path: "/jobs", name: "jobs", component: JobsView },
     { path: "/hosting-ops", name: "hosting-ops", component: HostingOpsView },
     { path: "/settings", name: "settings", component: SettingsView },

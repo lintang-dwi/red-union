@@ -598,7 +598,7 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
         "POST",
         "/api/v1/files/mkdir",
         Some(&admin_token),
-        Some(json!({ "node_id": agent_id.to_string(), "path": "/var/www/red-union/remote-dir" })),
+        Some(json!({ "node_id": agent_id.to_string(), "path": "/www/wwwroot/remote-dir" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{queued}");
@@ -738,7 +738,7 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
     assert_eq!(status, StatusCode::OK, "{directory}");
     assert_eq!(
         directory["site_directory"],
-        "/var/www/red-union/shop_test/public_html"
+        "/www/wwwroot/shop_test/public_html"
     );
     assert_eq!(directory["running_directory"], "/");
 
@@ -760,7 +760,7 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
     assert_eq!(updated_dir["directory"]["subdirectory"], "public");
     assert_eq!(
         updated_dir["directory"]["effective_document_root"],
-        "/var/www/red-union/shop_test/public_html/public"
+        "/www/wwwroot/shop_test/public_html/public"
     );
 
     let (status, _) = call(
@@ -1251,14 +1251,14 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
     let nginx_conf = config["content"].as_str().expect("config content");
     assert!(nginx_conf.starts_with("# Managed by Red Union"));
     assert!(nginx_conf.contains("server_name example.com;"));
-    assert!(nginx_conf.contains("root /var/www/red-union/shop_test/public_html/public;"));
+    assert!(nginx_conf.contains("root /www/wwwroot/shop_test/public_html/public;"));
     assert!(nginx_conf.contains("index index.html index.php;"));
     assert!(
         nginx_conf.contains("php8.2-fpm-shop_test.sock"),
         "{nginx_conf}"
     );
-    assert!(nginx_conf.contains("open_basedir=/var/www/red-union/shop_test"));
-    assert!(nginx_conf.contains("session.save_path=/var/www/red-union/shop_test/sessions"));
+    assert!(nginx_conf.contains("open_basedir=/www/wwwroot/shop_test"));
+    assert!(nginx_conf.contains("session.save_path=/www/wwwroot/shop_test/sessions"));
     assert!(nginx_conf.contains("healthz"));
     assert!(nginx_conf.contains("valid_referers"));
     assert!(nginx_conf.contains("listen 443 ssl;"));
@@ -1417,7 +1417,7 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
             .expect("master id");
     sqlx::query(
         "INSERT INTO websites (id, node_id, domain, site_slug, linux_user, document_root, webserver, php_version, fpm_socket, ssl_enabled, status, created_at)
-         VALUES (?1, ?2, 'master.example.com', 'mastersite', 'ru_mastersite', '/var/www/red-union/mastersite/public_html', 'nginx', '8.3', '/run/php/php8.3-fpm-mastersite.sock', 0, 'active', '2026-12-10T00:00:00Z')",
+         VALUES (?1, ?2, 'master.example.com', 'mastersite', 'ru_mastersite', '/www/wwwroot/mastersite/public_html', 'nginx', '8.3', '/run/php/php8.3-fpm-mastersite.sock', 0, 'active', '2026-12-10T00:00:00Z')",
     )
     .bind(master_site_id.to_string())
     .bind(&master_id)
@@ -1450,7 +1450,7 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
     let ssl_site_id = uuid::Uuid::new_v4();
     sqlx::query(
         "INSERT INTO websites (id, node_id, domain, site_slug, linux_user, document_root, webserver, php_version, fpm_socket, ssl_enabled, status, created_at)
-         VALUES (?1, ?2, 'sslmaster.example.com', 'sslmaster', 'ru_sslmaster', '/var/www/red-union/sslmaster/public_html', 'nginx', NULL, NULL, 0, 'active', '2026-12-10T00:00:00Z')",
+         VALUES (?1, ?2, 'sslmaster.example.com', 'sslmaster', 'ru_sslmaster', '/www/wwwroot/sslmaster/public_html', 'nginx', NULL, NULL, 0, 'active', '2026-12-10T00:00:00Z')",
     )
     .bind(ssl_site_id.to_string())
     .bind(&master_id)
@@ -2021,7 +2021,7 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
     let fail_site_id = uuid::Uuid::new_v4();
     sqlx::query(
         "INSERT INTO websites (id, node_id, domain, site_slug, linux_user, document_root, webserver, php_version, fpm_socket, ssl_enabled, status, created_at)
-         VALUES (?1, ?2, 'failssl.example.com', 'failssl', 'ru_failssl', '/var/www/red-union/failssl/public_html', 'nginx', NULL, NULL, 0, 'active', '2026-12-10T00:00:00Z')",
+         VALUES (?1, ?2, 'failssl.example.com', 'failssl', 'ru_failssl', '/www/wwwroot/failssl/public_html', 'nginx', NULL, NULL, 0, 'active', '2026-12-10T00:00:00Z')",
     )
     .bind(fail_site_id.to_string())
     .bind(&master_id)
@@ -2111,6 +2111,178 @@ async fn file_manager_and_site_modification_tabs_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // ---------------- Enrolled Agent RUAP Live File Operations ----------------
+    let (status, tok_json) = call(
+        &app,
+        "POST",
+        "/api/v1/enrollment-tokens",
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tok_json}");
+    let enrollment_token = tok_json["enrollment_token"]
+        .as_str()
+        .expect("enrollment token")
+        .to_string();
+
+    let (agent_sk, agent_vk) = red_union_security::generate_keypair();
+    let (status, enroll_json) = call(
+        &app,
+        "POST",
+        "/api/v1/agent/enroll",
+        None,
+        Some(json!({
+            "protocol_version": red_union_protocol::RUAP_PROTOCOL_VERSION,
+            "enrollment_token": enrollment_token,
+            "hostname": "worker-live",
+            "os_name": "Ubuntu",
+            "os_version": "24.04",
+            "agent_version": "0.1.0",
+            "agent_public_key_b64": red_union_security::encode_verifying_key(&agent_vk),
+            "capabilities": ["file_manager"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{enroll_json}");
+    let enrolled_node_id =
+        uuid::Uuid::parse_str(enroll_json["node_id"].as_str().expect("enrolled node id"))
+            .expect("uuid");
+    let master_vk = red_union_security::decode_verifying_key(
+        enroll_json["master_public_key_b64"]
+            .as_str()
+            .expect("master pk"),
+    )
+    .expect("master vk");
+
+    let stop_agent = Arc::new(AtomicBool::new(false));
+    let stop_agent_loop = stop_agent.clone();
+    let app_for_agent = app.clone();
+    let runner_for_agent = runner.clone();
+    let manifests_for_agent = PathBuf::from("../../manifests");
+    let os_for_agent = AppState::detect_os_info();
+    let agent_task = tokio::spawn(async move {
+        let replay = red_union_security::ReplayGuard::new(120);
+        while !stop_agent_loop.load(Ordering::SeqCst) {
+            let ts = chrono::Utc::now().to_rfc3339();
+            let nonce = uuid::Uuid::new_v4().to_string();
+            let canonical = format!("{enrolled_node_id}:{ts}:{nonce}");
+            let sig = red_union_security::sign_payload(&agent_sk, &canonical).expect("sign");
+            let req = Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/agent/jobs/{enrolled_node_id}"))
+                .header("x-ruap-timestamp", &ts)
+                .header("x-ruap-nonce", &nonce)
+                .header("x-ruap-signature", &sig)
+                .body(Body::empty())
+                .expect("pull req");
+            let res = app_for_agent.clone().oneshot(req).await.expect("pull res");
+            if res.status() == StatusCode::OK {
+                let bytes = axum::body::to_bytes(res.into_body(), 8 * 1024 * 1024)
+                    .await
+                    .expect("pull bytes");
+                let jobs: Vec<
+                    red_union_protocol::SignedRuapMessage<red_union_protocol::DispatchedJob>,
+                > = serde_json::from_slice(&bytes).expect("jobs json");
+                for signed_job in jobs {
+                    signed_job
+                        .verify(&master_vk, &replay, chrono::Utc::now())
+                        .expect("verify job");
+                    let job = &signed_job.envelope.payload;
+                    let typed_op =
+                        red_union_operation_registry::TypedOperation::parse_and_validate(
+                            &job.operation,
+                            &job.parameters,
+                        )
+                        .expect("parse op");
+                    let report = match red_union_job_engine::execute_typed_operation(
+                        runner_for_agent.as_ref(),
+                        &manifests_for_agent,
+                        &os_for_agent,
+                        &typed_op,
+                    )
+                    .await
+                    {
+                        Ok(out) => red_union_protocol::JobReport {
+                            job_id: job.job_id,
+                            idempotency_key: job.idempotency_key.clone(),
+                            state: red_union_core::JobState::Succeeded,
+                            output_summary: Some(out.summary),
+                            result_data: out
+                                .data
+                                .or_else(|| out.output.and_then(|o| serde_json::to_value(o).ok())),
+                            error_summary: None,
+                            reported_at: chrono::Utc::now(),
+                        },
+                        Err(err) => red_union_protocol::JobReport {
+                            job_id: job.job_id,
+                            idempotency_key: job.idempotency_key.clone(),
+                            state: red_union_core::JobState::Failed,
+                            output_summary: None,
+                            result_data: None,
+                            error_summary: Some(err.to_string()),
+                            reported_at: chrono::Utc::now(),
+                        },
+                    };
+                    let signed_report = red_union_protocol::SignedRuapMessage::seal(
+                        enrolled_node_id.to_string(),
+                        &agent_sk,
+                        report,
+                    )
+                    .expect("seal report");
+                    let _ = call(
+                        &app_for_agent,
+                        "POST",
+                        &format!("/api/v1/agent/jobs/{}/report", job.job_id),
+                        None,
+                        Some(serde_json::to_value(&signed_report).expect("report json")),
+                    )
+                    .await;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    });
+
+    let (status, agent_roots) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/files/roots?node_id={enrolled_node_id}"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{agent_roots}");
+    assert_eq!(agent_roots["roots"][0].as_str(), Some(root_str.as_str()));
+
+    let (status, agent_listing) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/files?node_id={enrolled_node_id}"),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{agent_listing}");
+    assert_eq!(agent_listing["path"].as_str(), Some(root_str.as_str()));
+
+    let (status, agent_preview) = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/files/content?node_id={enrolled_node_id}&path={}",
+            url_encode(&hello_path)
+        ),
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{agent_preview}");
+    assert_eq!(agent_preview["content"].as_str(), Some("hello world"));
+
+    stop_agent.store(true, Ordering::SeqCst);
+    let _ = agent_task.await;
 
     pool.close().await;
     let _ = std::fs::remove_dir_all(&base);

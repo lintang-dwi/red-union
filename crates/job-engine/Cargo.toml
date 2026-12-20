@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+base64.workspace = true
 chrono.workspace = true
 red-union-core = { path = "../core" }
 red-union-database-manager = { path = "../database-manager" }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { Activity, AlertTriangle, Database, Globe, Server } from "lucide-vue-next";
+import { Activity, Cpu, Globe, HardDrive, Server } from "lucide-vue-next";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 import type { NodeMetricSnapshot } from "@/types/api";
@@ -33,6 +34,11 @@ const metricsByNode = computed(() => {
   return map;
 });
 
+const primaryNode = computed(() => fleet.targetNodeForAction ?? fleet.nodes[0] ?? null);
+const primaryMetrics = computed(() =>
+  primaryNode.value ? metricsByNode.value.get(primaryNode.value.id) ?? null : null,
+);
+
 function pct(used: number, total: number): number {
   if (total <= 0) return 0;
   return Math.min(100, Math.round((used / total) * 100));
@@ -54,7 +60,13 @@ const activeJobs = computed(() =>
   ),
 );
 
-const recentJobs = computed(() => fleet.filteredJobs.slice(0, 6));
+const recentJobs = computed(() => fleet.filteredJobs.slice(0, 5));
+
+const fleetHeadline = computed(() => {
+  if (fleet.nodes.length === 0) return "Fleet awaiting registration";
+  if (fleet.onlineNodesCount === fleet.nodes.length) return "Your fleet is online";
+  return "Fleet requires attention";
+});
 
 onMounted(() => {
   void fetchMetrics();
@@ -72,52 +84,108 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Dashboard</h1>
-        <p class="ru-page-subtitle">
-          Fleet health, resource telemetry, and operational activity across your nodes.
-        </p>
+    <RuPageHeader
+      :title="fleetHeadline"
+      subtitle="Fleet health, resource telemetry, and operational activity across your nodes."
+    >
+      <div class="ru-chips">
+        <span v-if="primaryNode" class="ru-chip">
+          <span
+            class="ru-chip__dot"
+            :class="primaryNode.status === 'online' ? '' : 'ru-chip__dot--warn'"
+            aria-hidden="true"
+          />
+          <span class="ru-mono">{{ primaryNode.hostname }}</span>
+        </span>
+        <span v-if="primaryNode" class="ru-chip">
+          {{ primaryNode.os_name }} {{ primaryNode.os_version }}
+        </span>
+        <span class="ru-chip">
+          <span
+            class="ru-chip__dot"
+            :class="fleet.sseConnected ? '' : 'ru-chip__dot--warn'"
+            aria-hidden="true"
+          />
+          {{ fleet.sseConnected ? "SSE Live" : "SSE Reconnecting" }}
+        </span>
       </div>
-    </header>
+    </RuPageHeader>
 
-    <div class="ru-kpi-grid">
-      <div class="ru-surface ru-kpi-card">
-        <div class="ru-kpi-icon"><Server :size="18" aria-hidden="true" /></div>
-        <div class="ru-kpi-body">
-          <div class="ru-kpi-label">Total Nodes</div>
-          <div class="ru-kpi-value">{{ fleet.nodes.length }}</div>
-          <div class="ru-kpi-sub">{{ fleet.onlineNodesCount }} online</div>
+    <div class="ru-bento-4">
+      <div class="ru-tile ru-tile--hero">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Fleet Nodes</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Server :size="16" /></span>
         </div>
-      </div>
-
-      <div class="ru-surface ru-kpi-card">
-        <div class="ru-kpi-icon"><Activity :size="18" aria-hidden="true" /></div>
-        <div class="ru-kpi-body">
-          <div class="ru-kpi-label">Active Jobs</div>
-          <div class="ru-kpi-value">{{ activeJobs.length }}</div>
-          <div class="ru-kpi-sub">queued / running / retry</div>
+        <div class="ru-tile__value">
+          {{ fleet.onlineNodesCount }}<span class="ru-tile-dim"> / {{ fleet.nodes.length }}</span>
         </div>
+        <div class="ru-tile__sub">Master local + enrolled RUAP agents</div>
       </div>
 
-      <div class="ru-surface ru-kpi-card" :class="{ 'ru-kpi-card--critical': criticalAlerts > 0 }">
-        <div class="ru-kpi-icon"><AlertTriangle :size="18" aria-hidden="true" /></div>
-        <div class="ru-kpi-body">
-          <div class="ru-kpi-label">Alerts</div>
-          <div class="ru-kpi-value">{{ criticalAlerts }}</div>
-          <div class="ru-kpi-sub">resource threshold alerts</div>
+      <div class="ru-tile ru-tile--accent">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">CPU · Primary</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Cpu :size="16" /></span>
         </div>
-      </div>
-
-      <div class="ru-surface ru-kpi-card ru-kpi-card--active">
-        <div class="ru-kpi-icon"><Globe :size="18" aria-hidden="true" /></div>
-        <div class="ru-kpi-body">
-          <div class="ru-kpi-label">Websites</div>
-          <div class="ru-kpi-value">{{ fleet.websites.length }}</div>
-          <div class="ru-kpi-sub">
-            {{ fleet.manifests.length }} software manifests
-            <Database :size="12" aria-hidden="true" style="vertical-align: -1px" />
+        <div class="ru-tile__value">
+          {{ primaryMetrics ? `${primaryMetrics.cpu_usage_pct.toFixed(1)}%` : "—" }}
+        </div>
+        <div class="ru-tile__meter">
+          <div v-if="primaryMetrics" class="ru-meter__track">
+            <div
+              class="ru-meter__fill"
+              :class="meterTone(primaryMetrics.cpu_usage_pct)"
+              :style="{ width: Math.min(100, primaryMetrics.cpu_usage_pct) + '%' }"
+            />
           </div>
+          <span class="ru-meta">{{ primaryNode?.hostname ?? "No node" }}</span>
+        </div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Memory &amp; Disk</span>
+          <span class="ru-tile__icon" aria-hidden="true"><HardDrive :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">
+          {{
+            primaryMetrics
+              ? `${pct(primaryMetrics.memory_used_mb, primaryMetrics.memory_total_mb)}%`
+              : "—"
+          }}
+        </div>
+        <div class="ru-tile__meter">
+          <div v-if="primaryMetrics" class="ru-meter__track">
+            <div
+              class="ru-meter__fill"
+              :class="meterTone(pct(primaryMetrics.memory_used_mb, primaryMetrics.memory_total_mb))"
+              :style="{
+                width: pct(primaryMetrics.memory_used_mb, primaryMetrics.memory_total_mb) + '%',
+              }"
+            />
+          </div>
+          <span class="ru-meta">
+            {{
+              primaryMetrics
+                ? `RAM ${primaryMetrics.memory_used_mb}/${primaryMetrics.memory_total_mb} MB · Disk ${pct(primaryMetrics.disk_used_gb, primaryMetrics.disk_total_gb)}%`
+                : "Awaiting telemetry"
+            }}
+          </span>
+        </div>
+      </div>
+
+      <div class="ru-tile" :class="{ 'ru-tile--alert': criticalAlerts > 0 }">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Websites &amp; Jobs</span>
+          <span class="ru-tile__icon" aria-hidden="true">
+            <Globe v-if="criticalAlerts === 0" :size="16" />
+            <Activity v-else :size="16" />
+          </span>
+        </div>
+        <div class="ru-tile__value">{{ fleet.websites.length }}</div>
+        <div class="ru-tile__sub">
+          {{ activeJobs.length }} active jobs · {{ criticalAlerts }} alerts
         </div>
       </div>
     </div>
@@ -128,7 +196,7 @@ onBeforeUnmount(() => {
         <RouterLink to="/servers" class="ru-link">View all →</RouterLink>
       </div>
 
-      <div v-if="fleet.nodes.length === 0" class="ru-state-box ru-panel__body">
+      <div v-if="fleet.nodes.length === 0" class="ru-state-box ru-state-box--flush">
         <p class="ru-state-box__title">No servers registered</p>
         <p class="ru-state-box__desc">
           Start the Control Plane to auto-register the Master local node, or enroll an Agent from the Servers page.
@@ -226,29 +294,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <div class="ru-grid">
-      <section class="ru-surface ru-panel">
-        <div class="ru-panel__header">
-          <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Active Jobs</h2>
-          <RouterLink to="/jobs" class="ru-link">View all →</RouterLink>
-        </div>
-        <div class="ru-list">
-          <div v-if="activeJobs.length === 0" class="ru-list__row">
-            <span class="ru-meta">No jobs currently queued or running.</span>
-          </div>
-          <div v-for="job in activeJobs.slice(0, 5)" :key="job.id" class="ru-list__row">
-            <div>
-              <div class="ru-mono"><strong>{{ job.operation }}</strong></div>
-              <div class="ru-meta">{{ job.actor }} · {{ job.created_at }}</div>
-            </div>
-            <span class="ru-badge">
-              <span class="ru-spinner" aria-hidden="true" />
-              {{ job.state }}
-            </span>
-          </div>
-        </div>
-      </section>
-
+    <div class="ru-grid ru-grid--wide-left">
       <section class="ru-surface ru-panel">
         <div class="ru-panel__header">
           <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Recent Activity</h2>
@@ -275,11 +321,51 @@ onBeforeUnmount(() => {
                       : ''
               "
             >
+              <span
+                v-if="['queued', 'dispatched', 'running'].includes(job.state)"
+                class="ru-spinner"
+                aria-hidden="true"
+              />
               {{ job.state }}
             </span>
+          </div>
+        </div>
+      </section>
+
+      <section class="ru-surface ru-panel">
+        <div class="ru-panel__header">
+          <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Quick Access</h2>
+          <span class="ru-meta">{{ fleet.manifests.length }} manifests</span>
+        </div>
+        <div class="ru-panel__body">
+          <div class="ru-quick-list">
+            <RouterLink to="/websites" class="ru-quick-link">
+              <span>Websites &amp; Vhosts</span>
+              <span class="ru-quick-link__arrow" aria-hidden="true">→</span>
+            </RouterLink>
+            <RouterLink to="/software-center" class="ru-quick-link">
+              <span>Software Center</span>
+              <span class="ru-quick-link__arrow" aria-hidden="true">→</span>
+            </RouterLink>
+            <RouterLink to="/databases" class="ru-quick-link">
+              <span>Databases &amp; Redis</span>
+              <span class="ru-quick-link__arrow" aria-hidden="true">→</span>
+            </RouterLink>
+            <RouterLink to="/files" class="ru-quick-link">
+              <span>File Manager</span>
+              <span class="ru-quick-link__arrow" aria-hidden="true">→</span>
+            </RouterLink>
           </div>
         </div>
       </section>
     </div>
   </section>
 </template>
+
+<style scoped>
+.ru-tile-dim {
+  font-size: 22px;
+  font-weight: 600;
+  opacity: 0.78;
+}
+</style>

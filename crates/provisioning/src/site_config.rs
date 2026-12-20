@@ -45,7 +45,7 @@ fn effective_document_root(cfg: &SiteConfigPayload) -> String {
 }
 
 fn validate_docroot_ownership(cfg: &SiteConfigPayload) -> Result<(), ProvisioningError> {
-    let expected = format!("/var/www/red-union/{}/", cfg.site_slug);
+    let expected = format!("/www/wwwroot/{}/", cfg.site_slug);
     if !cfg.document_root.starts_with(&expected) || cfg.document_root.contains("..") {
         return Err(ProvisioningError::Validation(
             RegistryError::InvalidParameters(
@@ -76,7 +76,7 @@ pub fn render_site_vhost(
     engine: WebServerEngine,
     cfg: &SiteConfigPayload,
 ) -> Result<String, ProvisioningError> {
-    let site_root = format!("/var/www/red-union/{}", cfg.site_slug);
+    let site_root = format!("/www/wwwroot/{}", cfg.site_slug);
     render_site_vhost_with_paths(engine, cfg, &site_root, RED_UNION_AUTH_DIR)
 }
 
@@ -624,7 +624,7 @@ mod tests {
                 {"domain": "*.example.com", "port": 80, "wildcard": true},
                 {"domain": "example.org", "port": 8080, "wildcard": false}
             ],
-            "document_root": "/var/www/red-union/example/public_html",
+            "document_root": "/www/wwwroot/example/public_html",
             "subdirectory": "public",
             "running_directory": "/",
             "anti_xss": true,
@@ -691,7 +691,7 @@ mod tests {
         assert!(vhost.contains("server_name example.com *.example.com;"));
         assert!(vhost.contains("listen 8080;"));
         assert!(vhost.contains("return 301 $scheme://example.com $request_uri;"));
-        assert!(vhost.contains("root /var/www/red-union/example/public_html/public;"));
+        assert!(vhost.contains("root /www/wwwroot/example/public_html/public;"));
         assert!(vhost.contains("index index.php index.html;"));
         assert!(vhost
             .contains("auth_basic_user_file /etc/nginx/red-union-auth/example-admin.htpasswd;"));
@@ -703,9 +703,9 @@ mod tests {
         assert!(vhost.contains("return 404;"));
         assert!(vhost.contains("# Custom rewrite rules"));
         assert!(vhost.contains("fastcgi_pass unix:/run/php/php8.3-fpm-example.sock;"));
-        assert!(vhost.contains("open_basedir=/var/www/red-union/example/public_html/public:/tmp/:"));
+        assert!(vhost.contains("open_basedir=/www/wwwroot/example/public_html/public:/tmp/:"));
         assert!(vhost.contains("session.save_path="));
-        assert!(vhost.contains("access_log /var/www/red-union/example/logs/example.com.log;"));
+        assert!(vhost.contains("access_log /www/wwwroot/example/logs/example.com.log;"));
 
         let mut no_redirects = sample_cfg();
         no_redirects.redirects.clear();
@@ -743,7 +743,7 @@ mod tests {
     #[test]
     fn rejects_document_root_outside_site_directory() {
         let mut cfg = sample_cfg();
-        cfg.document_root = "/var/www/red-union/other/public_html".into();
+        cfg.document_root = "/www/wwwroot/other/public_html".into();
         assert!(matches!(
             render_site_vhost(WebServerEngine::Nginx, &cfg),
             Err(ProvisioningError::Validation(_))

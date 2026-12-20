@@ -1,6 +1,6 @@
-/* Red Union UI Primitives — flat, crisp, high-scanability.
-   1px hairline borders, no decorative shadows, red accents reserved for
-   primary actions and active states, semantic colors for status only. */
+/* Red Union UI Primitives — Josjis-inspired bento clarity + Red Union Crimson identity.
+   Flat dark surfaces, 1px hairline borders, crimson hero tiles & active pills,
+   strictly semantic status colors. */
 
 /* ---------- Surfaces & Layout ---------- */
 .ru-page {
@@ -11,16 +11,27 @@
 
 .ru-page__header {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.ru-page__heading {
+  min-width: 0;
+}
+
+.ru-page__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .ru-surface {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .ru-panel {
@@ -69,7 +80,7 @@
 }
 
 .ru-grid--wide-left {
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
 }
 
 .ru-toolbar {
@@ -93,7 +104,242 @@
   gap: var(--space-4);
 }
 
-/* ---------- KPI Metric Strip ---------- */
+/* ---------- Josjis-Inspired 4-Tile Bento Strip ---------- */
+.ru-bento-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.ru-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 152px;
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-border-strong);
+}
+
+.ru-tile--accent {
+  border-top-color: var(--color-brand-primary);
+}
+
+.ru-tile--alert {
+  border-color: var(--color-status-critical-border);
+  border-top-color: var(--color-brand-bright);
+  background: var(--color-status-critical-bg);
+}
+
+.ru-tile--hero {
+  background: var(--color-brand-primary);
+  border-color: var(--color-brand-bright);
+  border-top-color: var(--color-brand-bright);
+  color: var(--color-on-brand);
+}
+
+.ru-tile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ru-tile__eyebrow {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--color-text-muted);
+}
+
+.ru-tile--hero .ru-tile__eyebrow {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.ru-tile__icon {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.ru-tile--hero .ru-tile__icon {
+  background: rgba(9, 10, 13, 0.3);
+  color: var(--color-on-brand);
+}
+
+.ru-tile__value {
+  font-size: 36px;
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ru-tile__value--sm {
+  font-size: 26px;
+  line-height: 1.15;
+}
+
+.ru-tile--hero .ru-tile__value {
+  color: var(--color-on-brand);
+}
+
+.ru-tile__sub {
+  margin-top: auto;
+  padding-top: var(--space-2);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--color-text-secondary);
+}
+
+.ru-tile--hero .ru-tile__sub {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.ru-tile__meter {
+  margin-top: auto;
+  padding-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ru-tile--hero .ru-meter__track {
+  background: rgba(9, 10, 13, 0.3);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.ru-tile--hero .ru-meter__fill {
+  background: var(--color-on-brand);
+}
+
+/* ---------- Header Metadata Chips & Segmented Filter Pills ---------- */
+.ru-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.ru-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.ru-chip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-status-healthy);
+  flex-shrink: 0;
+}
+
+.ru-chip__dot--warn {
+  background: var(--color-status-warning);
+}
+
+.ru-chip__dot--brand {
+  background: var(--color-brand-primary);
+}
+
+.ru-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ru-seg__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.ru-seg__btn:hover {
+  border-color: var(--color-brand-primary);
+  color: var(--color-text-primary);
+}
+
+.ru-seg__btn--active {
+  background: var(--color-brand-primary);
+  border-color: var(--color-brand-primary);
+  color: var(--color-on-brand);
+}
+
+.ru-seg__btn--active:hover {
+  background: var(--color-brand-hover);
+  border-color: var(--color-brand-hover);
+  color: var(--color-on-brand);
+}
+
+/* ---------- Quick Jump Card ---------- */
+.ru-quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ru-quick-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ru-quick-link:hover {
+  border-color: var(--color-brand-primary);
+  background: var(--color-surface-hover);
+}
+
+.ru-quick-link__arrow {
+  color: var(--color-brand-primary);
+  font-weight: 700;
+}
+
+/* ---------- Legacy KPI Metric Strip (kept for backwards compatibility) ---------- */
 .ru-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -162,21 +408,22 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 140px;
+  min-width: 132px;
 }
 
 .ru-meter__track {
   flex: 1;
   height: 6px;
-  background: var(--color-surface-subtle);
+  background: var(--color-code-bg);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   overflow: hidden;
 }
 
 .ru-meter__fill {
   height: 100%;
   background: var(--color-status-healthy);
+  border-radius: var(--radius-pill);
 }
 
 .ru-meter__fill--warn {
@@ -184,7 +431,7 @@
 }
 
 .ru-meter__fill--crit {
-  background: var(--color-status-critical);
+  background: var(--color-brand-primary);
 }
 
 .ru-meter__value {
@@ -207,31 +454,38 @@
   border-radius: var(--radius-md);
   border: 1px solid transparent;
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+
+.ru-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .ru-btn--sm {
   min-height: 30px;
   padding: 0 var(--space-3);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .ru-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .ru-btn--primary {
   background: var(--color-brand-primary);
-  color: #ffffff;
+  border-color: var(--color-brand-primary);
+  color: var(--color-on-brand);
 }
 
 .ru-btn--primary:hover:not(:disabled) {
   background: var(--color-brand-hover);
+  border-color: var(--color-brand-hover);
 }
 
 .ru-btn--primary:active:not(:disabled) {
@@ -239,36 +493,41 @@
 }
 
 .ru-btn--danger {
-  background: var(--color-status-critical);
-  color: #ffffff;
+  background: var(--color-status-critical-bg);
+  border-color: var(--color-status-critical-border);
+  color: var(--color-status-critical);
 }
 
 .ru-btn--danger:hover:not(:disabled) {
-  background: var(--color-brand-hover);
+  background: var(--color-brand-primary);
+  border-color: var(--color-brand-primary);
+  color: var(--color-on-brand);
 }
 
 .ru-btn--secondary {
-  background: var(--color-surface);
+  background: var(--color-surface-subtle);
   border-color: var(--color-border-strong);
   color: var(--color-text-primary);
 }
 
 .ru-btn--secondary:hover:not(:disabled) {
-  background: var(--color-surface-subtle);
+  background: var(--color-surface-hover);
   border-color: var(--color-text-muted);
 }
 
 .ru-btn--dark {
-  background: var(--color-chrome-bg);
+  background: var(--color-chrome-surface);
+  border-color: var(--color-border-strong);
   color: var(--color-chrome-text);
 }
 
 .ru-btn--dark:hover:not(:disabled) {
   background: var(--color-chrome-hover);
+  border-color: var(--color-brand-primary);
 }
 
 .ru-link {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-bright);
   font-size: 13px;
   font-weight: 600;
 }
@@ -282,8 +541,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--color-status-info-border);
   background: var(--color-status-info-bg);
   color: var(--color-status-info);
@@ -320,9 +579,9 @@
 }
 
 .ru-badge--role-master {
-  color: #ffffff;
-  background: var(--color-chrome-bg);
-  border-color: var(--color-chrome-bg);
+  color: var(--color-on-brand);
+  background: var(--color-brand-primary);
+  border-color: var(--color-brand-primary);
 }
 
 .ru-badge--role-agent {
@@ -337,7 +596,7 @@
   overflow-x: auto;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .ru-table {
@@ -347,7 +606,6 @@
   font-size: 14px;
 }
 
-/* Seamless table when nested inside a .ru-panel surface */
 .ru-table-wrap--flush {
   border: none;
   border-radius: 0;
@@ -355,20 +613,20 @@
 }
 
 .ru-table th {
-  padding: 10px var(--space-4);
+  padding: 11px var(--space-4);
   background: var(--color-surface-subtle);
   border-bottom: 1px solid var(--color-border);
   font-size: 11px;
   line-height: 16px;
-  font-weight: 600;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   color: var(--color-text-muted);
   white-space: nowrap;
 }
 
 .ru-table td {
-  padding: 12px var(--space-4);
+  padding: 13px var(--space-4);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-primary);
   vertical-align: middle;
@@ -396,12 +654,16 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-status-critical-border);
+  border-left: 3px solid var(--color-brand-primary);
   background: var(--color-status-critical-bg);
   color: var(--color-status-critical);
   font-size: 14px;
 }
 
 .ru-feedback {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-status-healthy-border);
   border-left: 3px solid var(--color-status-healthy);
@@ -437,7 +699,7 @@
 }
 
 .ru-tab--active {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-bright);
   border-bottom-color: var(--color-brand-primary);
 }
 
@@ -446,7 +708,6 @@
   padding: 4px 10px;
 }
 
-/* Tabs rendered inside a panel header (no bottom border) */
 .ru-tabs--inline {
   border-bottom: none;
 }
@@ -471,7 +732,7 @@
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
-  background: var(--color-surface);
+  background: var(--color-code-bg);
   color: var(--color-text-primary);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -529,7 +790,7 @@ textarea.ru-input,
 .ru-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(17, 18, 20, 0.55);
+  background: rgba(9, 10, 13, 0.72);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -656,8 +917,9 @@ textarea.ru-input,
 /* ---------- Code / Token Block ---------- */
 .ru-code {
   padding: var(--space-2) var(--space-3);
-  background: var(--color-chrome-bg);
-  color: var(--color-chrome-text);
+  background: var(--color-code-bg);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -666,7 +928,7 @@ textarea.ru-input,
 
 /* ---------- Search Input ---------- */
 .ru-search {
-  min-width: 260px;
+  min-width: 240px;
   max-width: 100%;
 }
 
@@ -693,7 +955,7 @@ textarea.ru-input,
 }
 
 .ru-site-link:hover {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-bright);
   text-decoration: underline;
 }
 
@@ -703,7 +965,7 @@ textarea.ru-input,
   text-align: center;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .ru-state-box__title {
@@ -730,6 +992,7 @@ textarea.ru-input,
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1279px) {
+  .ru-bento-4,
   .ru-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -751,6 +1014,7 @@ textarea.ru-input,
 }
 
 @media (max-width: 639px) {
+  .ru-bento-4,
   .ru-kpi-grid {
     grid-template-columns: 1fr;
   }

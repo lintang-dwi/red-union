@@ -1047,7 +1047,7 @@ pub async fn list_config_history(
         )));
     }
 
-    let backup_dir = std::path::Path::new("/opt/red-union/webserver/backups");
+    let backup_dir = std::path::Path::new("/redunion/webserver/backups");
     let mut backups = Vec::new();
     if let Ok(mut entries) = tokio::fs::read_dir(backup_dir).await {
         let prefix = format!("{}-", app_id.as_str());
@@ -1459,7 +1459,7 @@ fn validate_vhost_slug_and_engine(
         "rewrite" => "rewrite",
         _ => return Err(ApiError::BadRequest("invalid vhost engine".to_string())),
     };
-    Ok((dir, format!("/opt/red-union/vhost/{dir}/{slug}.conf")))
+    Ok((dir, format!("/redunion/vhost/{dir}/{slug}.conf")))
 }
 
 async fn resolve_canonical_vhost_path(
@@ -1483,7 +1483,7 @@ async fn resolve_canonical_vhost_path(
     };
     if status == "suspended" {
         Ok((
-            format!("/opt/red-union/vhost/nginx/{domain}.conf.suspended"),
+            format!("/redunion/vhost/nginx/{domain}.conf.suspended"),
             true,
         ))
     } else {

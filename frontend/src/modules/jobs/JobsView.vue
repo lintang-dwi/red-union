@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
@@ -40,30 +41,30 @@ function badgeClass(state: string): string {
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Jobs</h1>
-        <p class="ru-page-subtitle">
-          Typed operational jobs executed on the Master local node or dispatched over RUAP to Agents.
-        </p>
+    <RuPageHeader
+      title="Jobs"
+      subtitle="Typed operational jobs executed on the Master local node or dispatched over RUAP to Agents."
+    >
+      <div class="ru-chips">
+        <span class="ru-chip">
+          <span
+            class="ru-chip__dot"
+            :class="fleet.sseConnected ? '' : 'ru-chip__dot--warn'"
+            aria-hidden="true"
+          />
+          {{ fleet.sseConnected ? "Live SSE connected" : "SSE reconnecting" }}
+        </span>
       </div>
-      <span
-        class="ru-badge"
-        :class="fleet.sseConnected ? 'ru-badge--healthy' : 'ru-badge--warning'"
-      >
-        <span class="ru-badge__dot" aria-hidden="true" />
-        {{ fleet.sseConnected ? "Live SSE connected" : "SSE reconnecting" }}
-      </span>
-    </header>
+    </RuPageHeader>
 
-    <div class="ru-tabs" role="tablist" aria-label="Filter jobs by state">
+    <div class="ru-seg" role="tablist" aria-label="Filter jobs by state">
       <button
         v-for="tab in filterTabs"
         :key="tab.id"
         type="button"
         role="tab"
-        class="ru-tab"
-        :class="{ 'ru-tab--active': stateFilter === tab.id }"
+        class="ru-seg__btn"
+        :class="{ 'ru-seg__btn--active': stateFilter === tab.id }"
         :aria-selected="stateFilter === tab.id"
         @click="stateFilter = tab.id"
       >

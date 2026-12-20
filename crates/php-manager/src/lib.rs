@@ -70,6 +70,7 @@ pub async fn install_php_version(
             format!("php{}-cli", layout.version),
             layout.fpm_service,
             format!("php{}-common", layout.version),
+            format!("php{}-redis", layout.version),
         ],
         timeout: Duration::from_secs(300),
     };
@@ -114,7 +115,7 @@ async fn install_ioncube_loader(
     let url =
         format!("https://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_{arch}.tar.gz");
     let tmp_tar = "/tmp/red-union-ioncube.tar.gz";
-    let dest_dir = "/opt/red-union/php/ioncube";
+    let dest_dir = "/redunion/php/ioncube";
 
     let dl_spec = CommandSpec {
         binary: AllowedBinary::Curl,

@@ -511,7 +511,7 @@ onBeforeUnmount(() => {
 
 .ru-modal__tab--active {
   background: var(--color-brand-primary);
-  color: #ffffff;
+  color: var(--color-on-brand);
   font-weight: 600;
 }
 

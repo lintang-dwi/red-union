@@ -1557,6 +1557,7 @@ dependencies = [
 name = "red-union-job-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "red-union-core",
  "red-union-database-manager",

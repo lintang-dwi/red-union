@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { CheckCircle2, Layers, Package, Server } from "lucide-vue-next";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 import type { PackageManifest } from "@/types/api";
@@ -11,6 +13,7 @@ const actionFeedback = ref<string | null>(null);
 const actionError = ref<string | null>(null);
 const installedManifestIds = ref<string[]>([]);
 const systemInstalledManifestIds = ref<string[]>([]);
+const activeCategory = ref<string>("all");
 
 let softwareAbort: AbortController | null = null;
 
@@ -50,6 +53,19 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   softwareAbort?.abort();
+});
+
+const categories = computed(() => {
+  const set = new Set<string>();
+  for (const m of fleet.manifests) {
+    set.add(m.package.category);
+  }
+  return ["all", ...Array.from(set)];
+});
+
+const visibleManifests = computed(() => {
+  if (activeCategory.value === "all") return fleet.manifests;
+  return fleet.manifests.filter((m) => m.package.category === activeCategory.value);
 });
 
 const busyManifestId = ref<string | null>(null);
@@ -112,17 +128,57 @@ async function runPackageAction(
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Software Center</h1>
-        <p class="ru-page-subtitle">
-          Declarative TOML manifests from verified APT repositories. Target node:
-          <strong class="ru-mono">
-            {{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "None" }}
-          </strong>
-        </p>
+    <RuPageHeader
+      title="Software Center"
+      subtitle="Declarative TOML manifests from verified APT repositories."
+    >
+      <div class="ru-chips">
+        <span class="ru-chip">
+          <span class="ru-chip__dot ru-chip__dot--brand" aria-hidden="true" />
+          Target: <strong class="ru-mono">{{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "None" }}</strong>
+        </span>
       </div>
-    </header>
+    </RuPageHeader>
+
+    <div class="ru-bento-4">
+      <div class="ru-tile ru-tile--hero">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Installed</span>
+          <span class="ru-tile__icon" aria-hidden="true"><CheckCircle2 :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ installedManifestIds.length }}</div>
+        <div class="ru-tile__sub">Managed packages active</div>
+      </div>
+
+      <div class="ru-tile ru-tile--accent">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Catalog Manifests</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Package :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ fleet.manifests.length }}</div>
+        <div class="ru-tile__sub">Verified TOML definitions</div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Host Detected</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Layers :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ systemInstalledManifestIds.length }}</div>
+        <div class="ru-tile__sub">Pre-existing on host OS</div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Target Node</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Server :size="16" /></span>
+        </div>
+        <div class="ru-tile__value ru-tile__value--sm ru-mono">
+          {{ fleet.targetNodeForAction?.hostname ?? "None" }}
+        </div>
+        <div class="ru-tile__sub">{{ fleet.targetNodeForAction?.role.toUpperCase() ?? "—" }}</div>
+      </div>
+    </div>
 
     <div v-if="actionFeedback" class="ru-feedback" role="status">
       <span v-if="isLiveJobRunning" class="ru-spinner" aria-hidden="true" />
@@ -138,9 +194,23 @@ async function runPackageAction(
     <section class="ru-surface ru-panel">
       <div class="ru-panel__header">
         <h2 class="ru-panel__title"><span class="ru-slash" aria-hidden="true">/</span> Available software</h2>
+        <div v-if="categories.length > 1" class="ru-seg" role="tablist" aria-label="Software categories">
+          <button
+            v-for="cat in categories"
+            :key="cat"
+            type="button"
+            role="tab"
+            class="ru-seg__btn"
+            :class="{ 'ru-seg__btn--active': activeCategory === cat }"
+            :aria-selected="activeCategory === cat"
+            @click="activeCategory = cat"
+          >
+            {{ cat === "all" ? "All" : cat.toUpperCase() }}
+          </button>
+        </div>
       </div>
 
-      <div v-if="fleet.manifests.length === 0" class="ru-state-box ru-state-box--flush">
+      <div v-if="visibleManifests.length === 0" class="ru-state-box ru-state-box--flush">
         <p class="ru-state-box__title">No software manifests loaded</p>
         <p class="ru-state-box__desc">
           Ensure the Control Plane is running and <span class="ru-mono">manifests/</span> contains declarative TOML definitions.
@@ -161,7 +231,7 @@ async function runPackageAction(
             </tr>
           </thead>
           <tbody>
-            <tr v-for="m in fleet.manifests" :key="m.package.id">
+            <tr v-for="m in visibleManifests" :key="m.package.id">
               <td>
                 <div class="ru-pkg-name">{{ m.package.name }}</div>
                 <div class="ru-mono ru-muted">{{ m.package.id }} ({{ m.package.version }})</div>
@@ -245,7 +315,7 @@ async function runPackageAction(
           </button>
         </header>
         <div class="ru-modal__body">
-          <div class="ru-row-actions" style="justify-content: space-between; width: 100%">
+          <div class="ru-row-actions ru-modal-toprow">
             <strong>{{ activeManifest.package.name }} ({{ activeManifest.package.version }})</strong>
             <span
               class="ru-badge"
@@ -263,7 +333,7 @@ async function runPackageAction(
           </div>
           <div class="ru-mono ru-muted">Job ID: {{ activeJobId }}</div>
           <div>
-            <div class="ru-eyebrow" style="margin-bottom: var(--space-2)">Packages</div>
+            <div class="ru-eyebrow ru-pkg-heading">Packages</div>
             <ul class="ru-pkg-list">
               <li v-for="pkg in activeManifest.install.packages" :key="pkg" class="ru-mono">
                 {{ pkg }}
@@ -295,6 +365,15 @@ async function runPackageAction(
 <style scoped>
 .ru-pkg-name {
   font-weight: 600;
+}
+
+.ru-modal-toprow {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.ru-pkg-heading {
+  margin-bottom: var(--space-2);
 }
 
 .ru-pkg-list {

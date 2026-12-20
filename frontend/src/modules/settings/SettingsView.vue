@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
+import { Activity, Shield, Tag, Terminal } from "lucide-vue-next";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
@@ -13,14 +15,56 @@ onMounted(() => {
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Settings</h1>
-        <p class="ru-page-subtitle">
-          Session authentication, RBAC role status, Control Plane diagnostics, and the audit trail.
-        </p>
+    <RuPageHeader
+      title="Settings"
+      subtitle="Session authentication, RBAC role status, Control Plane diagnostics, and the audit trail."
+    />
+
+    <div class="ru-bento-4">
+      <div class="ru-tile ru-tile--hero">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Role &amp; Access</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Shield :size="16" /></span>
+        </div>
+        <div class="ru-tile__value ru-tile__value--sm">
+          {{ fleet.currentUser ? fleet.currentUser.role.toUpperCase() : "GUEST" }}
+        </div>
+        <div class="ru-tile__sub ru-mono">
+          Signed in as {{ fleet.currentUser?.username ?? "—" }}
+        </div>
       </div>
-    </header>
+
+      <div class="ru-tile ru-tile--accent">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Control Plane</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Activity :size="16" /></span>
+        </div>
+        <div class="ru-tile__value ru-tile__value--sm">
+          {{ fleet.health?.status === "ok" ? "Online" : (fleet.health?.status ?? "Offline") }}
+        </div>
+        <div class="ru-tile__sub ru-mono">{{ fleet.health?.service ?? "red-union-control-plane" }}</div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Version</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Tag :size="16" /></span>
+        </div>
+        <div class="ru-tile__value ru-tile__value--sm ru-mono">
+          v{{ fleet.health?.version ?? "0.1.0" }}
+        </div>
+        <div class="ru-tile__sub">Static Vue + Rust monolith</div>
+      </div>
+
+      <div class="ru-tile">
+        <div class="ru-tile__top">
+          <span class="ru-tile__eyebrow">Audit Events</span>
+          <span class="ru-tile__icon" aria-hidden="true"><Terminal :size="16" /></span>
+        </div>
+        <div class="ru-tile__value">{{ fleet.auditEvents.length }}</div>
+        <div class="ru-tile__sub">Hash-chained SQLite WAL</div>
+      </div>
+    </div>
 
     <div class="ru-grid">
       <section class="ru-surface ru-panel">
@@ -33,7 +77,7 @@ onMounted(() => {
               Signed in as <strong class="ru-mono">{{ fleet.currentUser?.username ?? "—" }}</strong>
               <span
                 v-if="fleet.currentUser"
-                class="ru-badge"
+                class="ru-badge ru-role-gap"
                 :class="fleet.currentUser.role === 'admin' ? 'ru-badge--role-master' : 'ru-badge--role-agent'"
               >
                 {{ fleet.currentUser.role.toUpperCase() }}
@@ -134,5 +178,9 @@ onMounted(() => {
   flex-wrap: wrap;
   justify-content: space-between;
   width: 100%;
+}
+
+.ru-role-gap {
+  margin-left: var(--space-2);
 }
 </style>

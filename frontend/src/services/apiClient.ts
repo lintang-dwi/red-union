@@ -1047,6 +1047,22 @@ export const controlPlaneApi = {
       `/applications/redis-server/info${buildQuery({ node_id: nodeId })}`,
       { token, signal },
     ),
+  listDatabases: (
+    token: string,
+    params: { node_id?: string; engine?: string },
+    signal?: AbortSignal,
+  ) =>
+    requestJson<{
+      databases: Array<{
+        id: string;
+        node_id: string;
+        engine: string;
+        database_name: string;
+        username: string;
+        host: string;
+        created_at: string;
+      }>;
+    }>(`/databases${buildQuery(params)}`, { token, signal }),
   listRedisKeys: (token: string, db: number, query?: string, signal?: AbortSignal) =>
     requestJson<RedisKeysResponse>(
       `/redis/keys${buildQuery({ db, q: query })}`,

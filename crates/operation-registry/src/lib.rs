@@ -331,6 +331,35 @@ pub enum TypedOperation {
         directory: String,
         filename: String,
     },
+    FileRoots,
+    FileList {
+        path: Option<String>,
+        page: usize,
+        per_page: usize,
+    },
+    FileDirSize {
+        path: String,
+    },
+    FileRead {
+        path: String,
+    },
+    FileDownload {
+        path: String,
+    },
+    FileSearch {
+        path: Option<String>,
+        query: String,
+        mode: String,
+        include_subdirs: bool,
+        limit: usize,
+    },
+    FileRecycleList,
+    FileUpload {
+        directory: String,
+        filename: String,
+        content_base64: String,
+        overwrite: bool,
+    },
     WebsiteSyncConfig {
         config: Box<SiteConfigPayload>,
     },
@@ -416,6 +445,14 @@ impl TypedOperation {
             Self::FileCompress { .. } => "file.compress",
             Self::FileExtract { .. } => "file.extract",
             Self::FileRemoteDownload { .. } => "file.remote_download",
+            Self::FileRoots => "file.roots",
+            Self::FileList { .. } => "file.list",
+            Self::FileDirSize { .. } => "file.dir_size",
+            Self::FileRead { .. } => "file.read",
+            Self::FileDownload { .. } => "file.download",
+            Self::FileSearch { .. } => "file.search",
+            Self::FileRecycleList => "file.recycle_list",
+            Self::FileUpload { .. } => "file.upload",
             Self::WebsiteSyncConfig { .. } => "website.sync_config",
             Self::WebsiteComposerInstall { .. } => "website.composer_install",
         }
@@ -952,6 +989,65 @@ impl TypedOperation {
                     directory: req_str(params, "directory")?,
                     filename: req_str(params, "filename")?,
                 },
+                "file.roots" => Self::FileRoots,
+                "file.list" => Self::FileList {
+                    path: params
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    page: params
+                        .get("page")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1)
+                        .max(1) as usize,
+                    per_page: params
+                        .get("per_page")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(100)
+                        .clamp(1, 500) as usize,
+                },
+                "file.dir_size" => Self::FileDirSize {
+                    path: req_str(params, "path")?,
+                },
+                "file.read" => Self::FileRead {
+                    path: req_str(params, "path")?,
+                },
+                "file.download" => Self::FileDownload {
+                    path: req_str(params, "path")?,
+                },
+                "file.search" => Self::FileSearch {
+                    path: params
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    query: req_str(params, "query")?,
+                    mode: params
+                        .get("mode")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("content")
+                        .to_string(),
+                    include_subdirs: params
+                        .get("include_subdirs")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    limit: params
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(100)
+                        .clamp(1, 200) as usize,
+                },
+                "file.recycle_list" => Self::FileRecycleList,
+                "file.upload" => Self::FileUpload {
+                    directory: req_str(params, "directory")?,
+                    filename: req_str(params, "filename")?,
+                    content_base64: req_str(params, "content_base64")?,
+                    overwrite: params
+                        .get("overwrite")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                },
                 "website.sync_config" => Self::WebsiteSyncConfig {
                     config: Box::new(
                         serde_json::from_value(params.get("config").cloned().ok_or_else(|| {
@@ -1103,7 +1199,8 @@ impl TypedOperation {
                 }
                 if document_root.contains("..")
                     || document_root.contains('\0')
-                    || !document_root.starts_with("/var/www/")
+                    || (!document_root.starts_with("/www/wwwroot/")
+                        && !document_root.starts_with("/var/www/"))
                 {
                     return Err(RegistryError::InvalidParameters(
                         "document_root must be inside /var/www/".into(),
@@ -1521,6 +1618,68 @@ impl TypedOperation {
                 validate_http_url(url, "url")?;
                 validate_managed_path(directory, "directory")?;
                 validate_filename(filename)?;
+                Ok(())
+            }
+            Self::FileRoots | Self::FileRecycleList => Ok(()),
+            Self::FileList {
+                path,
+                page,
+                per_page,
+            } => {
+                if let Some(p) = path {
+                    validate_managed_path(p, "path")?;
+                }
+                if *page == 0 || *per_page == 0 || *per_page > 500 {
+                    return Err(RegistryError::InvalidParameters(
+                        "page must be >= 1 and per_page must be 1..=500".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::FileDirSize { path } | Self::FileRead { path } | Self::FileDownload { path } => {
+                validate_managed_path(path, "path")
+            }
+            Self::FileSearch {
+                path,
+                query,
+                mode,
+                limit,
+                ..
+            } => {
+                if let Some(p) = path {
+                    validate_managed_path(p, "path")?;
+                }
+                let q = query.trim();
+                if q.is_empty() || q.len() > 200 || q.contains('\0') {
+                    return Err(RegistryError::InvalidParameters(
+                        "query must be 1..=200 characters".into(),
+                    ));
+                }
+                if !matches!(mode.as_str(), "content" | "name") {
+                    return Err(RegistryError::InvalidParameters(
+                        "mode must be 'content' or 'name'".into(),
+                    ));
+                }
+                if *limit == 0 || *limit > 200 {
+                    return Err(RegistryError::InvalidParameters(
+                        "limit must be 1..=200".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::FileUpload {
+                directory,
+                filename,
+                content_base64,
+                ..
+            } => {
+                validate_managed_path(directory, "directory")?;
+                validate_filename(filename)?;
+                if content_base64.len() > 45 * 1024 * 1024 {
+                    return Err(RegistryError::InvalidParameters(
+                        "content_base64 exceeds maximum upload size".into(),
+                    ));
+                }
                 Ok(())
             }
             Self::WebsiteSyncConfig { config } => validate_site_config_payload(config),
@@ -2022,7 +2181,8 @@ pub fn validate_site_config_payload(cfg: &SiteConfigPayload) -> Result<(), Regis
     }
     if cfg.document_root.len() > 512
         || has_control_chars(&cfg.document_root)
-        || !cfg.document_root.starts_with("/var/www/")
+        || (!cfg.document_root.starts_with("/www/wwwroot/")
+            && !cfg.document_root.starts_with("/var/www/"))
         || cfg.document_root.contains("..")
     {
         return Err(RegistryError::InvalidParameters(
@@ -2543,14 +2703,14 @@ mod tests {
     fn validates_file_manager_operations_and_rejects_traversal() {
         let write = TypedOperation::parse_and_validate(
             "file.write",
-            &json!({"path": "/var/www/red-union/site/index.php", "content": "<?php echo 1;", "overwrite": true}),
+            &json!({"path": "/www/wwwroot/site/index.php", "content": "<?php echo 1;", "overwrite": true}),
         )
         .expect("valid write");
         assert_eq!(write.operation_name(), "file.write");
 
         assert!(TypedOperation::parse_and_validate(
             "file.write",
-            &json!({"path": "/var/www/red-union/../etc/passwd", "content": "x"}),
+            &json!({"path": "/www/wwwroot/../etc/passwd", "content": "x"}),
         )
         .is_err());
         assert!(
@@ -2564,7 +2724,7 @@ mod tests {
         .is_err());
         let delete = TypedOperation::parse_and_validate(
             "file.delete",
-            &json!({"path": "/var/www/red-union/site/old.txt"}),
+            &json!({"path": "/www/wwwroot/site/old.txt"}),
         )
         .expect("default recycle=true");
         assert!(matches!(
@@ -2573,23 +2733,23 @@ mod tests {
         ));
         assert!(TypedOperation::parse_and_validate(
             "file.chmod",
-            &json!({"path": "/var/www/red-union/site/index.php", "mode": "999"}),
+            &json!({"path": "/www/wwwroot/site/index.php", "mode": "999"}),
         )
         .is_err());
         assert!(TypedOperation::parse_and_validate(
             "file.chmod",
-            &json!({"path": "/var/www/red-union/site/index.php", "mode": "0644"}),
+            &json!({"path": "/www/wwwroot/site/index.php", "mode": "0644"}),
         )
         .is_ok());
         let compress = TypedOperation::parse_and_validate(
             "file.compress",
-            &json!({"paths": ["/var/www/red-union/site/a.txt"], "target": "/var/www/red-union/site-pack.tar.gz", "format": "tar.gz"}),
+            &json!({"paths": ["/www/wwwroot/site/a.txt"], "target": "/www/wwwroot/site-pack.tar.gz", "format": "tar.gz"}),
         )
         .expect("valid compress");
         assert_eq!(compress.operation_name(), "file.compress");
         assert!(TypedOperation::parse_and_validate(
             "file.compress",
-            &json!({"paths": ["/var/www/red-union/site/a.txt"], "target": "/var/www/red-union/site-pack.zip", "format": "tar"}),
+            &json!({"paths": ["/www/wwwroot/site/a.txt"], "target": "/www/wwwroot/site-pack.zip", "format": "tar"}),
         )
         .is_err());
         assert!(TypedOperation::parse_and_validate(
@@ -2599,19 +2759,41 @@ mod tests {
         .is_err());
         assert!(TypedOperation::parse_and_validate(
             "file.remote_download",
-            &json!({"url": "http://127.0.0.1:8080/x", "directory": "/var/www/red-union/site", "filename": "x.bin"}),
+            &json!({"url": "http://127.0.0.1:8080/x", "directory": "/www/wwwroot/site", "filename": "x.bin"}),
         )
         .is_err());
         assert!(TypedOperation::parse_and_validate(
             "file.remote_download",
-            &json!({"url": "https://example.com/release.tar.gz", "directory": "/var/www/red-union/site", "filename": "../evil.sh"}),
+            &json!({"url": "https://example.com/release.tar.gz", "directory": "/www/wwwroot/site", "filename": "../evil.sh"}),
         )
         .is_err());
         assert!(TypedOperation::parse_and_validate(
             "file.remote_download",
-            &json!({"url": "https://example.com/release.tar.gz", "directory": "/var/www/red-union/site", "filename": "release.tar.gz"}),
+            &json!({"url": "https://example.com/release.tar.gz", "directory": "/www/wwwroot/site", "filename": "release.tar.gz"}),
         )
         .is_ok());
+        assert!(TypedOperation::parse_and_validate("file.roots", &json!({})).is_ok());
+        assert!(TypedOperation::parse_and_validate("file.recycle_list", &json!({})).is_ok());
+        assert!(TypedOperation::parse_and_validate(
+            "file.list",
+            &json!({"path": "/etc", "page": 1, "per_page": 100}),
+        )
+        .is_ok());
+        assert!(TypedOperation::parse_and_validate(
+            "file.search",
+            &json!({"path": "/", "query": "nginx", "mode": "name", "include_subdirs": true}),
+        )
+        .is_ok());
+        assert!(TypedOperation::parse_and_validate(
+            "file.search",
+            &json!({"query": "nginx", "mode": "invalid"}),
+        )
+        .is_err());
+        assert!(TypedOperation::parse_and_validate(
+            "file.upload",
+            &json!({"directory": "/tmp", "filename": "../bad", "content_base64": "aGk="}),
+        )
+        .is_err());
     }
 
     #[test]
@@ -2626,7 +2808,7 @@ mod tests {
                 {"domain": "*.example.com", "port": 80, "wildcard": true},
                 {"domain": "example.org", "port": 8080, "wildcard": false}
             ],
-            "document_root": "/var/www/red-union/example/public_html",
+            "document_root": "/www/wwwroot/example/public_html",
             "subdirectory": "public",
             "running_directory": "/",
             "anti_xss": true,
@@ -2662,13 +2844,13 @@ mod tests {
 
         // Traversal in document_root rejected.
         cfg["reverse_proxies"] = json!([]);
-        cfg["document_root"] = json!("/var/www/red-union/../../etc");
+        cfg["document_root"] = json!("/www/wwwroot/../../etc");
         assert!(TypedOperation::parse_and_validate(
             "website.sync_config",
             &json!({ "config": cfg })
         )
         .is_err());
-        cfg["document_root"] = json!("/var/www/red-union/example/public_html");
+        cfg["document_root"] = json!("/www/wwwroot/example/public_html");
         // Wildcard mismatch rejected.
         cfg["domains"] = json!([{"domain": "*.example.com", "port": 80, "wildcard": false}]);
         assert!(TypedOperation::parse_and_validate(

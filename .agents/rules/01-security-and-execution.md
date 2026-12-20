@@ -16,9 +16,14 @@ Security is foundational and must be built alongside the first operational modul
 
 ## 2. Privilege Boundaries & Isolation
 
-1. **Least privilege**: Keep `apps/control-plane` unprivileged wherever possible. Delegate privileged system mutations to `crates/operation-executor` (narrowly scoped, allowlisted operations).
-2. **Symmetric restriction on Master**: Apply the same restricted local executor boundaries to Master-local operations as remote Agent operations, without running a separate Agent daemon.
-3. **Filesystem boundaries**: Validate and canonicalize all target paths. Enforce allowlisted directory roots, prevent path traversal (`..`, symlink escapes), and verify ownership/permissions before mutations.
+1. **Host-management privileges via typed layers**: Master `local_node` and remote `apps/agent` run with the Linux privileges required to manage native Ubuntu services and host directories, but all mutations must pass through the closed `crates/operation-registry`, `crates/operation-executor`, and `crates/file-manager` layers—never arbitrary shell execution.
+2. **Symmetric restriction on Master**: Apply the same restricted local executor and file-manager guardrails to Master-local operations as remote Agent operations, without running a separate Agent daemon.
+3. **Filesystem boundaries (Full Ubuntu Host Access with Safety Guardrails)**:
+   - Authenticated File Manager operations on both Master (`local_node`) and remote Agent (`apps/agent`) grant full Ubuntu host filesystem access (`/` and standard Ubuntu shortcut directories `/var/www/red-union`, `/var/www`, `/etc`, `/opt/red-union`, `/home`, `/root`, `/var/log`, `/tmp`, overridable via `RED_UNION_FILE_ROOTS`).
+   - Canonicalize nearest existing ancestors and reject relative paths, NUL bytes, and `..` parent traversal segments.
+   - Exclude Linux virtual/pseudo kernel filesystems (`/proc`, `/sys`, `/dev`, `/run`) from recursive walks and block reads/mutations inside `/proc`, `/sys`, `/dev`; refuse reading or downloading non-regular files (FIFOs, Unix sockets, device nodes).
+   - Block destructive mutations (`delete`, `rename`, `move`, `chmod`, `protect`, `write`) directly on critical OS directories (`/`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/usr`, `/usr/bin`, `/usr/sbin`, `/usr/lib`, `/usr/lib64`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`) and top-level Ubuntu root directories (`/etc`, `/var`, `/var/www`, `/var/log`, `/opt`, `/home`, `/root`, `/tmp`, `/srv`, `/mnt`) themselves while allowing normal file and subdirectory management inside them.
+   - Enforce RBAC (`ReadApplications` for directory listing/name search, `ManageApplicationConfig` for file read/download/content search, `DispatchHostingJob` for mutations) and append-only audit logging on every mutating operation.
 4. **Config validation before reload**: Web server (Nginx/Apache) and PHP-FPM changes must validate configuration (`nginx -t`, `php-fpm -t`, etc.) before reloading services and preserve the last known-good configuration on failure.
 5. **Per-site isolation (Phase 2+)**: Each website must run under its own Linux system user, isolated document root, and dedicated PHP-FPM pool.
 

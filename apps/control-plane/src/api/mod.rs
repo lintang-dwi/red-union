@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod applications;
 pub mod auth;
+pub mod databases;
 pub mod error;
 pub mod files;
 pub mod health;
@@ -48,6 +49,7 @@ pub fn v1_router() -> Router<AppState> {
             get(manifests::get_installed_software),
         )
         .route("/applications", get(applications::list_applications))
+        .route("/databases", get(databases::list_databases))
         .route(
             "/redis/keys",
             get(applications::list_redis_keys)

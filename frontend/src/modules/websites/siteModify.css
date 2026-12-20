@@ -518,7 +518,7 @@
 .ru-seg-toggle__btn--active,
 .ru-seg-toggle__btn--active:hover:not(:disabled) {
   background: var(--color-brand-primary);
-  color: #ffffff;
+  color: var(--color-on-brand);
 }
 
 .ru-seg-toggle__btn:focus-visible {
@@ -567,7 +567,7 @@
   max-height: 420px;
   overflow: auto;
   padding: var(--space-3);
-  background: #08090a;
+  background: var(--color-code-bg);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
 }
@@ -582,7 +582,7 @@
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 18px;
-  color: #d1d5db;
+  color: var(--color-text-primary);
   white-space: pre;
 }
 

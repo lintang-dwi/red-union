@@ -195,4 +195,53 @@ describe("FilesView", () => {
     expect(deleteSpy).toHaveBeenCalledWith("token-123", "node-1", ["/www/disk.pl"], false);
     expect(wrapper.text()).toContain("Deleted 1 item(s).");
   });
+
+  it("supports full Ubuntu root navigation from shortcut roots up to /", async () => {
+    vi.spyOn(controlPlaneApi, "listFileRoots").mockResolvedValue({
+      roots: [
+        { id: "/", label: "Ubuntu root (/)", path: "/" },
+        { id: "/var/www/red-union", label: "Red Union web (/var/www/red-union)", path: "/var/www/red-union" },
+        { id: "/etc", label: "System config (/etc)", path: "/etc" },
+      ],
+    });
+    const listSpy = vi.spyOn(controlPlaneApi, "listFiles").mockImplementation(async (_token, params) => {
+      const parentMap: Record<string, string | null> = {
+        "/": null,
+        "/var/www/red-union": "/var/www",
+        "/var/www": "/var",
+        "/etc": "/",
+      };
+      return {
+        node_id: params.node_id,
+        path: params.path,
+        parent_path: parentMap[params.path] ?? "/",
+        entries: [],
+        total_directories: 0,
+        total_files: 0,
+        total_size_bytes: null,
+      };
+    });
+
+    const wrapper = mount(FilesView);
+    await flushPromises();
+    expect(listSpy).toHaveBeenLastCalledWith("token-123", {
+      node_id: "node-1",
+      path: "/",
+      search: undefined,
+      include_subdirs: undefined,
+    });
+
+    const folderRes = wrapper.find('button[aria-label="Go to parent directory"]');
+    expect((folderRes.element as HTMLButtonElement).disabled).toBe(true);
+
+    const rootCrumb = wrapper.findAll("button.ru-files-crumb").find((b) => b.text() === "Root dir");
+    await rootCrumb!.trigger("click");
+    await flushPromises();
+    expect(listSpy).toHaveBeenLastCalledWith("token-123", {
+      node_id: "node-1",
+      path: "/",
+      search: undefined,
+      include_subdirs: undefined,
+    });
+  });
 });

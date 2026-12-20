@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { useFleetStore } from "@/stores/fleet";
 
 const fleet = useFleetStore();
@@ -76,17 +77,17 @@ function submitCron(): void {
 
 <template>
   <section class="ru-page">
-    <header class="ru-page__header">
-      <div>
-        <h1 class="ru-page-title">Hosting Operations</h1>
-        <p class="ru-page-subtitle">
-          Site backups, restores, and allowlisted scheduled cron tasks — dispatched as typed jobs on
-          <strong class="ru-mono">
-            {{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "no node" }}
-          </strong>.
-        </p>
+    <RuPageHeader
+      title="Hosting Operations"
+      subtitle="Site backups, restores, and allowlisted scheduled cron tasks dispatched as typed jobs."
+    >
+      <div class="ru-chips">
+        <span class="ru-chip">
+          <span class="ru-chip__dot ru-chip__dot--brand" aria-hidden="true" />
+          Node: <strong class="ru-mono">{{ fleet.targetNodeForAction ? fleet.targetNodeForAction.hostname : "no node" }}</strong>
+        </span>
       </div>
-    </header>
+    </RuPageHeader>
 
     <div v-if="feedback" class="ru-feedback" role="status">{{ feedback }}</div>
     <div v-if="errorMsg" class="ru-alert" role="alert">{{ errorMsg }}</div>

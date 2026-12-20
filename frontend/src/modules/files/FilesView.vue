@@ -23,7 +23,6 @@ import {
   Trash2,
   Upload,
 } from "lucide-vue-next";
-import RuPageHeader from "@/components/ui/RuPageHeader.vue";
 import { controlPlaneApi } from "@/services/apiClient";
 import { useFleetStore } from "@/stores/fleet";
 import type { FileEntry } from "@/types/api";
@@ -92,10 +91,13 @@ const FORM_DIALOG_KINDS: FileDialogKind[] = [
 ];
 
 const currentRoot = computed(() => roots.value.find((r) => r.id === currentRootId.value) ?? null);
+const hasSystemRoot = computed(() => roots.value.some((r) => r.path === "/"));
 const crumbs = computed(() => splitPathSegments(currentPath.value));
-const canGoUp = computed(
-  () => Boolean(currentRoot.value) && currentPath.value !== currentRoot.value?.path,
-);
+const canGoUp = computed(() => {
+  if (!currentPath.value) return false;
+  if (hasSystemRoot.value) return currentPath.value !== "/";
+  return Boolean(currentRoot.value) && currentPath.value !== currentRoot.value?.path;
+});
 const totalEntries = computed(() => entries.value.length);
 const totalPages = computed(() => Math.max(1, Math.ceil(totalEntries.value / perPage.value)));
 const pagedEntries = computed(() =>
@@ -169,6 +171,7 @@ async function loadDirectory(): Promise<void> {
     entries.value = res.entries;
     parentPath.value = res.parent_path;
     currentPath.value = res.path || currentPath.value;
+    syncMatchingRoot(currentPath.value);
     totalDirs.value = res.total_directories;
     totalFiles.value = res.total_files;
     totalSizeBytes.value = res.total_size_bytes;
@@ -211,9 +214,28 @@ async function initialize(): Promise<void> {
   }
 }
 
+function syncMatchingRoot(path: string): void {
+  const clean = path === "/" ? "/" : path.replace(/\/+$/, "");
+  let bestId = "";
+  let bestLen = -1;
+  for (const r of roots.value) {
+    const rClean = r.path === "/" ? "/" : r.path.replace(/\/+$/, "");
+    const matches =
+      rClean === "/"
+        ? clean.startsWith("/")
+        : clean === rClean || clean.startsWith(`${rClean}/`);
+    if (matches && rClean.length > bestLen) {
+      bestLen = rClean.length;
+      bestId = r.id;
+    }
+  }
+  if (bestId) currentRootId.value = bestId;
+}
+
 function navigateTo(path: string): void {
   if (!path) return;
   currentPath.value = path;
+  syncMatchingRoot(path);
   activeSearch.value = "";
   searchQuery.value = "";
   dirSizes.value = {};
@@ -221,21 +243,13 @@ function navigateTo(path: string): void {
   void loadDirectory();
 }
 
-function onRootChange(event: Event): void {
-  const id = (event.target as HTMLSelectElement).value;
-  const root = roots.value.find((r) => r.id === id);
-  if (!root) return;
-  currentRootId.value = id;
-  navigateTo(root.path);
-}
-
 function goUp(): void {
   if (!canGoUp.value) return;
-  const rootPath = currentRoot.value?.path ?? "/";
+  const ceiling = hasSystemRoot.value ? "/" : (currentRoot.value?.path ?? "/");
   let parent = parentPath.value;
-  if (!parent || !parent.startsWith(rootPath)) {
+  if (!parent || (ceiling !== "/" && !parent.startsWith(ceiling))) {
     const segs = splitPathSegments(currentPath.value);
-    parent = segs.length > 1 ? segs[segs.length - 2].path : rootPath;
+    parent = segs.length > 1 ? segs[segs.length - 2].path : ceiling;
   }
   if (parent && parent !== currentPath.value) navigateTo(parent);
 }
@@ -566,11 +580,6 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ru-page ru-files-page">
-    <RuPageHeader
-      title="Files"
-      subtitle="Browse and manage files on the selected node inside allowlisted root directories."
-    />
-
     <div class="ru-files-pathbar">
       <div class="ru-files-breadcrumb">
         <button
@@ -580,24 +589,14 @@ onBeforeUnmount(() => {
           :disabled="!canGoUp || loading"
           @click="goUp"
         >
-          <ArrowLeft :size="16" />
+          <ArrowLeft :size="15" />
         </button>
-        <select
-          v-if="roots.length > 0"
-          class="ru-files-root-select"
-          aria-label="Root directory"
-          :value="currentRootId"
-          @change="onRootChange"
-        >
-          <option v-for="root in roots" :key="root.id" :value="root.id">
-            {{ root.label }}
-          </option>
-        </select>
         <nav class="ru-files-crumbs" aria-label="Directory breadcrumb">
           <button
             type="button"
             class="ru-files-crumb"
-            @click="navigateTo(currentRoot?.path ?? currentPath)"
+            :class="{ 'ru-files-crumb--active': currentPath === '/' }"
+            @click="navigateTo(hasSystemRoot ? '/' : (currentRoot?.path ?? currentPath))"
           >
             Root dir
           </button>

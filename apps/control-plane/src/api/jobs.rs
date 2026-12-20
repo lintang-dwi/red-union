@@ -138,6 +138,74 @@ pub async fn create_job(
         );
     }
 
+    if created {
+        match &typed_op {
+            TypedOperation::DatabaseCreate {
+                engine,
+                database_name,
+            } => {
+                let engine_str = serde_json::to_value(engine)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "mysql".to_string());
+                let _ = sqlx::query(
+                    "INSERT INTO managed_databases (id, node_id, engine, database_name, username, host, created_at)
+                     VALUES (?1, ?2, ?3, ?4, '-', 'localhost', ?5)
+                     ON CONFLICT(node_id, engine, database_name) DO NOTHING",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(req.node_id.to_string())
+                .bind(&engine_str)
+                .bind(database_name)
+                .bind(chrono::Utc::now().to_rfc3339())
+                .execute(&state.db)
+                .await;
+            }
+            TypedOperation::DatabaseUserCreate {
+                engine,
+                username,
+                host,
+                database_name: Some(db_name),
+                ..
+            } => {
+                let engine_str = serde_json::to_value(engine)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "mysql".to_string());
+                let _ = sqlx::query(
+                    "UPDATE managed_databases SET username = ?1, host = ?2
+                     WHERE node_id = ?3 AND engine = ?4 AND database_name = ?5",
+                )
+                .bind(username)
+                .bind(host)
+                .bind(req.node_id.to_string())
+                .bind(&engine_str)
+                .bind(db_name)
+                .execute(&state.db)
+                .await;
+            }
+            TypedOperation::DatabaseDrop {
+                engine,
+                database_name,
+            } => {
+                let engine_str = serde_json::to_value(engine)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "mysql".to_string());
+                let _ = sqlx::query(
+                    "DELETE FROM managed_databases
+                     WHERE node_id = ?1 AND engine = ?2 AND database_name = ?3",
+                )
+                .bind(req.node_id.to_string())
+                .bind(&engine_str)
+                .bind(database_name)
+                .execute(&state.db)
+                .await;
+            }
+            _ => {}
+        }
+    }
+
     if created && target == ExecutionTarget::MasterLocal {
         let db = state.db.clone();
         let bus = state.job_bus.clone();

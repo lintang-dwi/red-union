@@ -14,6 +14,7 @@ pub use lifecycle::{
 
 use std::path::Path;
 
+use base64::Engine as _;
 use chrono::Utc;
 use red_union_database_manager::{
     create_database, create_user, drop_database, drop_user, install_engine as install_db_engine,
@@ -52,6 +53,8 @@ use uuid::Uuid;
 pub struct OperationExecutionResult {
     pub summary: String,
     pub output: Option<CommandOutput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 /// Executes any allowlisted `TypedOperation` using the provided `CommandRunner`.
@@ -73,6 +76,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Installed package manifest '{}'", manifest.package.id),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::PackageRemove { manifest_id } => {
@@ -85,6 +89,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Removed package manifest '{}'", manifest.package.id),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::PackageInspect { manifest_id } => {
@@ -102,6 +107,7 @@ pub async fn execute_typed_operation(
                     manifest.source.publisher
                 ),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::PhpInstallVersion { version } => {
@@ -109,6 +115,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Installed PHP {version} and php{version}-fpm"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::PhpManageService { version, action } => {
@@ -116,6 +123,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("php{version}-fpm {action:?} completed"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::PhpInstallExtension { version, extension } => {
@@ -123,6 +131,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Installed PHP {version} extension '{extension}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::PhpUpdateConfig { version, settings } => {
@@ -130,6 +139,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::PhpReadLogs { version, lines } => {
@@ -137,6 +147,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: log_text,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::PhpPoolUpsert {
@@ -169,6 +180,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::PhpPoolDelete { version, pool_name } => {
@@ -177,6 +189,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebServerInstall { engine } => {
@@ -184,6 +197,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Installed web server {engine:?}"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::WebServerTestConfig { engine } => {
@@ -191,6 +205,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Configuration test passed for {engine:?}"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::WebServerEnableServerBlock { name } => {
@@ -204,6 +219,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Enabled Nginx server block '{name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::WebServerDisableServerBlock { name } => {
@@ -217,6 +233,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Disabled Nginx server block '{name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::ApacheVhostEnable { name } => {
@@ -230,6 +247,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Enabled Apache vhost '{name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::ApacheVhostDisable { name } => {
@@ -243,6 +261,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Disabled Apache vhost '{name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::ApacheVhostUpsert {
@@ -264,6 +283,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Upserted Apache vhost '{name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::ApacheVhostDelete { name } => {
@@ -277,6 +297,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Deleted Apache vhost '{name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::PhpMyAdminConfigure {
@@ -339,6 +360,7 @@ pub async fn execute_typed_operation(
                     "Configured phpMyAdmin ({webserver:?}, PHP {php_version}, {bind_mode} -> {server_name}:{listen_port})"
                 ),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::PhpMyAdminUninstall => {
@@ -365,6 +387,7 @@ pub async fn execute_typed_operation(
                     "Uninstalled Red Union phpMyAdmin configuration (user databases preserved)"
                         .into(),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebServerManageService { engine, action } => {
@@ -372,6 +395,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Web server {engine:?} {action:?} completed"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseEngineInstall { engine } => {
@@ -379,6 +403,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Installed database engine {engine:?}"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseEngineManageService { engine, action } => {
@@ -386,6 +411,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Database engine {engine:?} {action:?} completed"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseCreate { database_name, .. } => {
@@ -393,6 +419,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Created database '{database_name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseDrop { database_name, .. } => {
@@ -400,6 +427,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Dropped database '{database_name}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseUserCreate {
@@ -414,6 +442,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Created database user '{username}'@'{host}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseUserDrop { username, host, .. } => {
@@ -421,6 +450,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Dropped database user '{username}'@'{host}'"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::WebsiteProvision {
@@ -435,6 +465,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteRemove {
@@ -450,6 +481,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteSuspend { domain, site_slug } => {
@@ -459,6 +491,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("{summary} for {domain}"),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteUnsuspend { domain, site_slug } => {
@@ -468,6 +501,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("{summary} for {domain}"),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteAliasAdd {
@@ -484,6 +518,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteAliasRemove {
@@ -500,6 +535,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteIssueSsl {
@@ -525,6 +561,7 @@ pub async fn execute_typed_operation(
                     domains.len()
                 ),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::WebsiteRenewSsl {
@@ -547,6 +584,7 @@ pub async fn execute_typed_operation(
                     domains.len()
                 ),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::WebsiteHealthCheck { domain, .. } => {
@@ -554,6 +592,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Health check for '{domain}': HTTP {}", out.stdout.trim()),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::BackupCreate {
@@ -563,7 +602,7 @@ pub async fn execute_typed_operation(
             let summary = create_site_backup(
                 runner,
                 &ProvisioningRoots::default().www_root,
-                &std::path::PathBuf::from("/var/backups/red-union"),
+                &std::path::PathBuf::from("/www/backup"),
                 site_slug,
                 *retention_days,
             )
@@ -571,6 +610,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::BackupRestore {
@@ -580,7 +620,7 @@ pub async fn execute_typed_operation(
             let summary = restore_site_backup(
                 runner,
                 &ProvisioningRoots::default().www_root,
-                &std::path::PathBuf::from("/var/backups/red-union"),
+                &std::path::PathBuf::from("/www/backup"),
                 site_slug,
                 archive_name,
             )
@@ -588,6 +628,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::CronUpsert {
@@ -606,6 +647,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::CronRemove { job_slug } => {
@@ -613,6 +655,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::GitDeploy {
@@ -633,6 +676,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FirewallAllowPort { port, protocol } => {
@@ -648,6 +692,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Allowed {port}/{protocol} in ufw"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::FirewallDenyPort { port, protocol } => {
@@ -663,6 +708,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Denied {port}/{protocol} in ufw"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::StorageInspect => {
@@ -678,6 +724,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: "Inspected filesystem storage usage".to_string(),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DockerStatus => {
@@ -697,6 +744,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: "Inspected optional Docker container status".to_string(),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::SiteSetQuota { site_slug, disk_mb } => {
@@ -704,6 +752,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::SiteToggleWaf { domain, enabled } => Ok(OperationExecutionResult {
@@ -712,6 +761,7 @@ pub async fn execute_typed_operation(
                 if *enabled { "enabled" } else { "disabled" }
             ),
             output: None,
+            data: None,
         }),
         TypedOperation::BackupOffsiteSync {
             site_slug,
@@ -719,7 +769,7 @@ pub async fn execute_typed_operation(
         } => {
             let summary = sync_backup_offsite(
                 runner,
-                &std::path::PathBuf::from("/var/backups/red-union"),
+                &std::path::PathBuf::from("/www/backup"),
                 site_slug,
                 remote_name,
             )
@@ -727,6 +777,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::SftpConfigureUser { site_slug, enabled } => {
@@ -734,12 +785,13 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::ApplicationConfigWrite { app_id, content } => {
             let target_path = Path::new(app_id.config_path());
             let allowed_root = Path::new("/etc");
-            let backup_dir = Path::new("/opt/red-union/webserver/backups");
+            let backup_dir = Path::new("/redunion/webserver/backups");
             let _ = std::fs::create_dir_all(backup_dir);
             if let Ok(prev) = std::fs::read_to_string(target_path) {
                 let ts = Utc::now().format("%Y%m%d%H%M%S");
@@ -751,6 +803,7 @@ pub async fn execute_typed_operation(
                 Ok(out) => Ok(OperationExecutionResult {
                     summary: format!("Validated and wrote configuration for {}", app_id.as_str()),
                     output: out,
+                    data: None,
                 }),
                 Err(err) => {
                     if let Some(bak) = backup {
@@ -766,7 +819,7 @@ pub async fn execute_typed_operation(
         } => {
             let target_path = Path::new(app_id.config_path());
             let allowed_root = Path::new("/etc");
-            let backup_path = Path::new("/opt/red-union/webserver/backups").join(backup_name);
+            let backup_path = Path::new("/redunion/webserver/backups").join(backup_name);
             let restored = std::fs::read(&backup_path)
                 .map_err(|e| JobEngineError::SystemAdapter(SystemAdapterError::Io(e)))?;
             let rollback_bak = write_with_backup(target_path, &[allowed_root], &restored)?;
@@ -777,6 +830,7 @@ pub async fn execute_typed_operation(
                         app_id.as_str()
                     ),
                     output: out,
+                    data: None,
                 }),
                 Err(err) => {
                     if let Some(bak) = rollback_bak {
@@ -791,6 +845,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Configuration syntax valid for {}", app_id.as_str()),
                 output: out,
+                data: None,
             })
         }
         TypedOperation::RedisManageService { action } => {
@@ -809,6 +864,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("redis-server.service {}", action.as_systemctl_arg()),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::RedisSetPersistence {
@@ -855,6 +911,7 @@ pub async fn execute_typed_operation(
                     rdb_enabled, aof_enabled, aof_fsync
                 ),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::DatabaseGrantPrivileges {
@@ -879,6 +936,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Granted [{priv_list}] on {database_name} to {username}"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseRevokePrivileges {
@@ -903,6 +961,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Revoked [{priv_list}] on {database_name} from {username}"),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::DatabaseUserSetPassword {
@@ -924,6 +983,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Updated password for database user '{username}'"),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileWrite {
@@ -943,6 +1003,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileMkdir { path } => {
@@ -951,6 +1012,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileRename { from, to } => {
@@ -959,6 +1021,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileCopy { from, to } => {
@@ -967,6 +1030,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileMove { from, to } => {
@@ -975,6 +1039,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileDelete { path, recycle } => {
@@ -983,6 +1048,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: outcome.summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileRestore { recycle_id } => {
@@ -991,6 +1057,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FilePurge { recycle_id } => {
@@ -999,6 +1066,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileEmptyRecycle { root } => {
@@ -1007,6 +1075,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileChmod {
@@ -1021,6 +1090,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileProtect { path, protected } => {
@@ -1038,6 +1108,7 @@ pub async fn execute_typed_operation(
                     outcome.permissions
                 ),
                 output: None,
+                data: None,
             })
         }
         TypedOperation::FileCompress {
@@ -1113,6 +1184,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Created archive '{}' ({format})", target),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::FileExtract {
@@ -1158,6 +1230,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Extracted '{}' into '{}'", archive, destination),
                 output: Some(out),
+                data: None,
             })
         }
         TypedOperation::FileRemoteDownload {
@@ -1211,6 +1284,153 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Downloaded '{url}' to '{directory}/{filename}'"),
                 output: Some(out),
+                data: None,
+            })
+        }
+        TypedOperation::FileRoots => {
+            let roots = FileRoots::from_env();
+            let display = roots.display_roots();
+            let data = serde_json::json!({ "roots": display });
+            Ok(OperationExecutionResult {
+                summary: "Listed file roots".into(),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileList {
+            path,
+            page,
+            per_page,
+        } => {
+            let roots = FileRoots::from_env();
+            let target = match path.as_deref() {
+                Some(p) => p.to_string(),
+                None => roots.display_roots().into_iter().next().ok_or_else(|| {
+                    JobEngineError::File(FileError::InvalidInput(
+                        "no file roots are configured".into(),
+                    ))
+                })?,
+            };
+            let listing = fm::list_directory(&roots, Path::new(&target), *page, *per_page)?;
+            let data = serde_json::to_value(&listing)
+                .map_err(|e| JobEngineError::File(FileError::InvalidInput(e.to_string())))?;
+            Ok(OperationExecutionResult {
+                summary: format!("Listed directory '{target}'"),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileDirSize { path } => {
+            let roots = FileRoots::from_env();
+            let size = fm::calculate_directory_size(&roots, Path::new(path))?;
+            let data = serde_json::to_value(&size)
+                .map_err(|e| JobEngineError::File(FileError::InvalidInput(e.to_string())))?;
+            Ok(OperationExecutionResult {
+                summary: format!("Calculated size for '{path}'"),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileRead { path } => {
+            let roots = FileRoots::from_env();
+            let preview = fm::read_file(&roots, Path::new(path), fm::MAX_TEXT_PREVIEW_BYTES)?;
+            let data = serde_json::to_value(&preview)
+                .map_err(|e| JobEngineError::File(FileError::InvalidInput(e.to_string())))?;
+            Ok(OperationExecutionResult {
+                summary: format!("Read preview for '{path}'"),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileDownload { path } => {
+            let roots = FileRoots::from_env();
+            let bytes = fm::read_bytes(&roots, Path::new(path), 64 * 1024 * 1024)?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let data = serde_json::json!({ "bytes_base64": encoded });
+            Ok(OperationExecutionResult {
+                summary: format!("Read {} bytes from '{path}'", bytes.len()),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileSearch {
+            path,
+            query,
+            mode,
+            include_subdirs,
+            limit,
+        } => {
+            let roots = FileRoots::from_env();
+            let base = match path.as_deref() {
+                Some(p) => p.to_string(),
+                None => roots.display_roots().into_iter().next().ok_or_else(|| {
+                    JobEngineError::File(FileError::InvalidInput(
+                        "no file roots are configured".into(),
+                    ))
+                })?,
+            };
+            let data = if mode == "name" {
+                let res = fm::search_file_names(
+                    &roots,
+                    Path::new(&base),
+                    query,
+                    *include_subdirs,
+                    *limit,
+                )?;
+                serde_json::to_value(&res)
+            } else {
+                let res = fm::search_file_contents(
+                    &roots,
+                    Path::new(&base),
+                    query,
+                    *include_subdirs,
+                    *limit,
+                )?;
+                serde_json::to_value(&res)
+            }
+            .map_err(|e| JobEngineError::File(FileError::InvalidInput(e.to_string())))?;
+            Ok(OperationExecutionResult {
+                summary: format!("Searched '{base}' ({mode})"),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileRecycleList => {
+            let roots = FileRoots::from_env();
+            let items = fm::list_recycle_bin(&roots)?;
+            let data = serde_json::json!({ "items": items });
+            Ok(OperationExecutionResult {
+                summary: "Listed recycle bin".into(),
+                output: None,
+                data: Some(data),
+            })
+        }
+        TypedOperation::FileUpload {
+            directory,
+            filename,
+            content_base64,
+            overwrite,
+        } => {
+            let roots = FileRoots::from_env();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(content_base64.as_bytes())
+                .map_err(|_| {
+                    JobEngineError::File(FileError::InvalidInput(
+                        "content_base64 is not valid base64".into(),
+                    ))
+                })?;
+            let target_path = fm::split_confined_target(&roots, Path::new(directory), filename)?;
+            let message = fm::write_bytes(&roots, &target_path, &bytes, *overwrite, false)?;
+            let data = serde_json::json!({
+                "path": fm::display_path(&target_path),
+                "filename": filename,
+                "size": bytes.len(),
+                "message": message,
+            });
+            Ok(OperationExecutionResult {
+                summary: message,
+                output: None,
+                data: Some(data),
             })
         }
         TypedOperation::WebsiteSyncConfig { config } => {
@@ -1219,10 +1439,11 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary,
                 output: None,
+                data: None,
             })
         }
         TypedOperation::WebsiteComposerInstall { site_slug, no_dev } => {
-            let docroot = format!("/var/www/red-union/{site_slug}/public_html");
+            let docroot = format!("/www/wwwroot/{site_slug}/public_html");
             let mut args: Vec<String> = vec!["install".into(), "--no-interaction".into()];
             if *no_dev {
                 args.push("--no-dev".into());
@@ -1249,6 +1470,7 @@ pub async fn execute_typed_operation(
             Ok(OperationExecutionResult {
                 summary: format!("Composer install completed for '{site_slug}' (no_dev={no_dev})"),
                 output: Some(out),
+                data: None,
             })
         }
     }
